@@ -90,6 +90,15 @@ Anmeldung ändern. Nach fünf Fehlversuchen von einem anderen Rechner ist die
 Anmeldung dort für 15 Minuten gesperrt; am Server selbst gibt es keine Sperre, aber eine
 wachsende Wartezeit.
 
+**Nächtliches Update (nur Kanal AHORN):** Der Dienst prüft jede Nacht um
+03:10 Uhr (Ortszeit des Servers), ob GitHub eine neuere Version des
+eingestellten Update-Kanals hat, spielt sie ein und startet sich neu. Läuft
+gerade die Verarbeitung der Rechnungsmails, wartet das Update bis zu zehn
+Minuten darauf. Abschalten: System → Update → „Nachts automatisch
+aktualisieren“ (`update.json`: `auto_nightly`). Ein Kanalwechsel geschieht nie
+von selbst. Protokoll: `auto_update`, `auto_update_fehler`,
+`auto_update_uebersprungen`.
+
 **Update von Version 1.x:** Nach dem Update auf 2.0 ebenfalls einmal Schritt 3
 ausführen.
 

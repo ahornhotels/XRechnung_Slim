@@ -453,6 +453,7 @@ SECTIONS: tuple[Section, ...] = (
     ), page="system"),
     Section("update", "Update", (
         Setting("enabled", U, "Automatische Updates", "Neue Versionen von GitHub einspielen.", type="bool", default=True),
+        Setting("auto_nightly", U, "Nachts automatisch aktualisieren", "Ein: Jede Nacht um 03:10 Uhr prüft der Dienst, ob es auf GitHub eine neuere Version des eingestellten Update-Kanals gibt, spielt sie ein und startet sich neu. Läuft gerade die Verarbeitung von Rechnungsmails, wartet das Update, bis sie fertig ist. Ein Kanalwechsel geschieht nie von selbst. Jedes Update und jeder Fehler steht im Protokoll. Wirkt nur, wenn „Automatische Updates“ eingeschaltet ist.", type="bool", default=True),
         Setting("owner", U, "GitHub-Besitzer", "Besitzer des Repositorys.", default="ahornhotels", check=_github_name),
         Setting("repo", U, "GitHub-Repository", "Name des Repositorys.", default="XRechnung_Slim", check=_github_name),
         Setting("channel", U, "Update-Kanal", "Leer = Standard. Ein Name wie AHORN holt nur die Versionen dieses Kanals (Standard plus Zusätze für diese Häuser).", default="", check=_kanal,

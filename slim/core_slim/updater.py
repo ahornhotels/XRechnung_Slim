@@ -160,6 +160,7 @@ def load_update_config() -> dict:
     cfg.setdefault("enabled", True)
     cfg.setdefault("owner", DEFAULT_OWNER)
     cfg.setdefault("repo", DEFAULT_REPO)
+    cfg.setdefault("auto_nightly", True)      # Kanal AHORN: naechtliches Update, siehe auto_update.py
     if cfg.get("pat_token"):
         key_path = CONFIG_DIR / "connection.key"
         if key_path.exists():
