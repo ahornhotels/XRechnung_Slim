@@ -166,14 +166,16 @@ def test_einstellungsseite_warnt_oben():
 def test_warnung_nennt_nur_die_tatsache_ohne_deutung():
     html = (Path(__file__).resolve().parent.parent / "slim" / "frontend" / "settings.html").read_text(encoding="utf-8")
     teil = html[html.index("if (!t.angepasst) return;"):html.index("// Karteitypen, wie sie jetzt")]
-    assert "Achtung: angepasster Trigger in Suite8." in teil and "t.quelltext" in teil
+    assert "Achtung: angepasster Trigger in Suite8." in teil and "${quelle}" in teil
+    assert "t.quelltext" in html
     assert "abweichungen" not in teil and "durchlässt" not in teil
 
 
 # ───────────────────────── Muster geaendert, Trigger nicht neu ausgefuehrt ─────────────────────────
 
 NEU = r"Invoice\s+(?P<zinv_number>\d+)"
-OHNE = {"individual": False, "nur_xml": None}      # Trigger ohne Filter fuer Individualgaeste
+OHNE = {"karteitypen": None, "mitgliedschaften": None,      # Trigger ohne Filter
+        "ohne_steuer": False, "umsatz_ohne_steuer": False}
 
 
 def test_muster_im_trigger_liest_die_muster_aus_dem_standard_trigger():
@@ -222,5 +224,5 @@ def test_api_meldet_veraltetes_muster_getrennt(client):
 def test_seite_meldet_veraltetes_muster_mit_beiden_mustern():
     html = (Path(__file__).resolve().parent.parent / "slim" / "frontend" / "settings.html").read_text(encoding="utf-8")
     teil = html[html.index("async function triggerWarnung"):html.index("if (!t.angepasst) return;")]
-    assert "t.muster_veraltet" in teil and "passt nicht mehr zu den eingestellten Mustern" in teil
-    assert "Im Trigger" in teil and "In Slim eingestellt" in teil and "Trigger-SQL" in teil
+    assert "t.muster_veraltet" in teil and "passt nicht mehr zu den Einstellungen" in teil
+    assert "Im Trigger" in teil and "In Slim eingestellt" in teil and "trigger-schreiben" in teil

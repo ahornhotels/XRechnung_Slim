@@ -12,12 +12,18 @@ from __future__ import annotations
 
 import logging
 import re
+from datetime import datetime
+from pathlib import Path
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Request
+from pydantic import BaseModel
 
 from core.config_loader import CONFIG_DIR, load_json
 from core.db_connector import get_connection
-from slim.core_slim import trigger_state
+from modules.xrechnung_filter import typname
+from slim.core_slim import audit_jsonl, trigger_state
+
+DATA_DIR = Path(__file__).resolve().parent.parent / "data"
 
 logger = logging.getLogger(__name__)
 
@@ -96,27 +102,68 @@ def _rechnung_ausdruck(fn_pat: str, sub_pat: str):
     return teile[0] if len(teile) == 1 else f"NVL({teile[0]}, {teile[1]})"
 
 
+FILTER_AUS = {"karteitypen": (), "nur_xml": "", "ohne_steuer": False, "umsatz_ohne_steuer": False}
+
+
 def optionen(hotel: dict) -> dict:
     """Die Einstellungen, die ausser den Mustern im Trigger stehen."""
     hotel = hotel or {}
+    typen = ()
+    if hotel.get("trigger_karteitypen_pruefen") is True:
+        typen = tuple(sorted({str(t).strip() for t in (hotel.get("xrechnung_karteitypen") or [])
+                              if re.fullmatch(r"\d{1,6}", str(t).strip())}, key=int))
     code = hotel.get("xml_only_membership", "PDF")
-    return {"individual": hotel.get("trigger_individual_durchlassen") is True,
-            "nur_xml": code.strip() if isinstance(code, str) else ""}
+    return {"karteitypen": typen,
+            "nur_xml": code.strip() if isinstance(code, str) else "",
+            "ohne_steuer": hotel.get("trigger_ohne_steuer_durchlassen") is True,
+            "umsatz_ohne_steuer": hotel.get("trigger_umsatz_ohne_steuer_durchlassen") is True}
 
 
-def _mit_filter(fn_pat: str, sub_pat: str, individual: bool) -> bool:
-    return bool(individual) and _rechnung_ausdruck(fn_pat, sub_pat) is not None
+def _wert(text) -> str:
+    """Ein Eintrag einer Kommaliste im Trigger: einzeilig, ohne Komma."""
+    return _einzeilig(str(text)).replace(",", " ").strip()
 
 
-def build_block_trigger_sql(fn_pat: str, sub_pat: str, individual: bool = False, nur_xml: str = "") -> str:
+def _mitgliedschaften(nur_xml: str) -> str:
+    codes = ["DXR"]
+    code = _wert(nur_xml or "").upper()
+    if code and code not in codes:
+        codes.append(code)
+    return ",".join(codes)
+
+
+def wirksam(fn_pat: str, sub_pat: str, karteitypen=(), nur_xml: str = "",
+            ohne_steuer: bool = False, umsatz_ohne_steuer: bool = False) -> dict:
+    """Was von den Optionen tatsaechlich im Trigger steht: Ohne Muster, das
+    die Rechnung benennt, gibt es keinen Filter; die Mitgliedschaften zaehlen
+    nur zusammen mit dem Karteityp."""
+    typen = tuple(t for t in (_wert(x) for x in (karteitypen or ())) if t)
+    if _rechnung_ausdruck(fn_pat, sub_pat) is None or not (typen or ohne_steuer or umsatz_ohne_steuer):
+        return {"karteitypen": None, "mitgliedschaften": None, "ohne_steuer": False, "umsatz_ohne_steuer": False}
+    return {"karteitypen": list(typen) or None,
+            "mitgliedschaften": _mitgliedschaften(nur_xml) if typen else None,
+            "ohne_steuer": bool(ohne_steuer), "umsatz_ohne_steuer": bool(umsatz_ohne_steuer)}
+
+
+def build_block_trigger_sql(fn_pat: str, sub_pat: str, karteitypen=(), nur_xml: str = "",
+                            ohne_steuer: bool = False, umsatz_ohne_steuer: bool = False) -> str:
     """Baut das vollstaendige BLOCKSEND-Trigger-SQL inkl. Idempotenz-Guard.
 
-    ``individual``: Rechnungsmails an Individualgaeste nicht sperren. Dann
-    liest der Trigger die Karteien der Rechnung (ZINV_XCMS_ID und der
-    abweichende Rechnungsempfaenger des Fensters). Nicht gesperrt wird nur,
-    wenn alle XCMS_TYPE = 2 haben und keine die DXR- oder die
-    Nur-XML-Mitgliedschaft (``nur_xml``) hat. Rechnung nicht gefunden oder
-    Fehler in der Abfrage = sperren wie bisher. Ohne Muster, das die Rechnung
+    Ohne Optionen sperrt der Trigger jede Rechnungsmail. Die Optionen lassen
+    Mails durch, die keine XRechnung bekommen sollen:
+
+    ``karteitypen``         Nur sperren, wenn eine Kartei der Rechnung
+                            (Rechnungskartei, abweichender Rechnungsempfaenger
+                            des Fensters) einen dieser Typen
+                            (XCCA_INTERNALCATEGORY) hat, keinen Typ hat oder
+                            die DXR- bzw. Nur-XML-Mitgliedschaft (``nur_xml``).
+    ``ohne_steuer``         Nicht sperren, wenn die Steuerbuchungen der
+                            Rechnung zusammen 0 ergeben.
+    ``umsatz_ohne_steuer``  Nicht sperren, wenn die Rechnung eine
+                            Umsatzbuchung ohne Steuerbuchung enthaelt.
+
+    Im Zweifel wird gesperrt: Rechnung nicht gefunden oder Fehler in einer
+    Abfrage = sperren, Slim entscheidet. Ohne Muster, das die Rechnung
     benennt, bleibt es beim Trigger ohne Filter.
 
     Gemeinsamer Generator fuer beide Endpunkte (Post-Setup ``trigger_sql.py``
@@ -174,28 +221,86 @@ def build_block_trigger_sql(fn_pat: str, sub_pat: str, individual: bool = False,
 --   filename (Oracle): {_einzeilig(fn_pat_ora) or '<leer>'}
 --   subject  (Oracle): {_einzeilig(sub_pat_ora) or '<leer>'}
 """
-    rechnung = _rechnung_ausdruck(fn_pat, sub_pat) if individual else None
-    if individual and rechnung is None:
-        kopf += ("-- Individualgaeste nicht anhalten: eingeschaltet, aber kein Muster benennt die\n"
-                 "-- Rechnung - der Trigger sperrt deshalb jede Rechnungsmail.\n")
+    typen = [t for t in (_wert(x) for x in (karteitypen or ())) if t]
+    gewuenscht = bool(typen or ohne_steuer or umsatz_ohne_steuer)
+    rechnung = _rechnung_ausdruck(fn_pat, sub_pat) if gewuenscht else None
+    if gewuenscht and rechnung is None:
+        kopf += ("-- Filter im Trigger: eingestellt, aber kein Muster benennt die Rechnung -\n"
+                 "-- der Trigger sperrt deshalb jede Rechnungsmail.\n")
     if rechnung is not None:
-        codes = ["DXR"]
-        code = _einzeilig(nur_xml).strip().upper()
-        if code and code not in codes:
-            codes.append(code)
-        liste = ", ".join("'" + c.replace("'", "''") + "'" for c in codes)
+        bloecke = []
+        if typen:
+            kat = ("," + ",".join(typen) + ",").replace("'", "''")
+            mit = ("," + _mitgliedschaften(nur_xml) + ",").replace("'", "''")
+            kopf += (f"-- Filter Karteityp: gesperrt wird nur bei Typ {_einzeilig(', '.join(typen))}, ohne Typ\n"
+                     f"--   oder mit Mitgliedschaft {_einzeilig(_mitgliedschaften(nur_xml))}.\n")
+            bloecke.append(f"""\
+            -- Karteityp: nur sperren, wenn eine Kartei der Rechnung
+            -- (Rechnungskartei, abweichender Rechnungsempfaenger des
+            -- Fensters) einen gewaehlten Typ, keinen Typ oder eine der
+            -- Mitgliedschaften hat.
+            SELECT COUNT(*),
+                   NVL(SUM(CASE WHEN c.XCCA_INTERNALCATEGORY IS NULL
+                                  OR INSTR('{kat}', ',' || TO_CHAR(c.XCCA_INTERNALCATEGORY) || ',') > 0
+                                  OR EXISTS (SELECT 1 FROM XMNR m, XMTY t
+                                              WHERE t.XMTY_ID = m.XMNR_XMTY_ID
+                                                AND m.XMNR_XCMS_ID = x.XCMS_ID
+                                                AND INSTR('{mit}', ',' || UPPER(t.XMTY_SHORTDESC) || ',') > 0)
+                                THEN 1 ELSE 0 END), 0)
+              INTO v_n, v_treffer
+              FROM ZINV i, ZWIN w, XCMS x, XCCA c
+             WHERE i.ZINV_ID = v_zinv
+               AND w.ZWIN_ID(+) = i.ZINV_ZWIN_ID
+               AND x.XCMS_ID IN (i.ZINV_XCMS_ID, w.ZWIN_INVOICE_TO_XCMS_ID)
+               AND c.XCCA_ID(+) = x.XCMS_XCCA_ID;
+            IF v_n > 0 AND v_treffer = 0 THEN
+              v_sperren := 0;
+            END IF;""")
+        if ohne_steuer:
+            kopf += "-- Filter Steuer: nicht gesperrt, wenn die Steuerbuchungen zusammen 0 ergeben.\n"
+            bloecke.append("""\
+            -- Steuer: nicht sperren, wenn die Steuerbuchungen der Rechnung
+            -- zusammen 0 ergeben (oder es keine gibt).
+            IF v_sperren = 1 THEN
+              SELECT NVL(SUM(p.ZPOS_QUANTITY * p.ZPOS_UNITPRICE), 0) INTO v_n
+                FROM ZPIL l, ZPOS p
+               WHERE l.ZPIL_ZINV_ID = v_zinv
+                 AND p.ZPOS_ID = l.ZPIL_ZPOS_ID
+                 AND p.ZPOS_CDT = 2;
+              IF v_n = 0 THEN
+                v_sperren := 0;
+              END IF;
+            END IF;""")
+        if umsatz_ohne_steuer:
+            kopf += "-- Filter Umsatz ohne Steuer: nicht gesperrt bei Umsatzbuchung ohne Steuerbuchung.\n"
+            bloecke.append("""\
+            -- Umsatz ohne Steuer: nicht sperren, wenn eine Umsatzbuchung
+            -- der Rechnung keine Steuerbuchung hat.
+            IF v_sperren = 1 THEN
+              SELECT COUNT(*) INTO v_n
+                FROM ZPIL l, ZPOS p
+               WHERE l.ZPIL_ZINV_ID = v_zinv
+                 AND p.ZPOS_ID = l.ZPIL_ZPOS_ID
+                 AND p.ZPOS_CDT = 1
+                 AND NOT EXISTS (SELECT 1 FROM ZPOS s
+                                  WHERE s.ZPOS_TAXLINK_ID = p.ZPOS_TAXLINK_ID
+                                    AND s.ZPOS_CDT = 2);
+              IF v_n > 0 THEN
+                v_sperren := 0;
+              END IF;
+            END IF;""")
+        filter_sql = "\n".join(bloecke)
         return kopf + f"""\
--- Individualgaeste nicht anhalten: eingeschaltet. Mails zu Rechnungen, deren
--- Karteien alle Individualgaeste sind (XCMS_TYPE = 2) und keine der
--- Mitgliedschaften {_einzeilig(liste)} haben, werden nicht gesperrt.
 CREATE OR REPLACE TRIGGER WMAI_XRECHNUNG_BLOCK
 BEFORE INSERT OR UPDATE OF WMAI_NO_OF_ATTEMPTS, WMAI_SENT
 ON WMAI
 FOR EACH ROW
 DECLARE
   v_has_xml NUMBER := 0;
-  v_kartei  NUMBER := 0;
-  v_halten  NUMBER := 0;
+  v_zinv    NUMBER;
+  v_n       NUMBER := 0;
+  v_treffer NUMBER := 0;
+  v_sperren NUMBER := 1;
 BEGIN
   -- Robust gegen NULL: wenn WMAI_SENT NICHT explizit auf 1 steht,
   -- nehmen wir die Mail in den Block-Check. Das verhindert das stille
@@ -210,27 +315,20 @@ BEGIN
        WHERE WMAA_WMAI_ID = :NEW.WMAI_ID
          AND LOWER(WMAA_FILENAME) LIKE '%.xml';
       IF v_has_xml = 0 THEN
-        -- Karteien der Rechnung: v_kartei = gefunden, v_halten = davon
-        -- keine Individualgaeste oder mit Mitgliedschaft. Rechnung nicht
-        -- gefunden oder Fehler in der Abfrage: sperren, Slim entscheidet.
+        -- Filter aus den Einstellungen von Slim. Im Zweifel sperren:
+        -- Findet der Trigger die Rechnung nicht oder scheitert eine
+        -- Abfrage, bleibt die Mail gesperrt und Slim entscheidet.
         BEGIN
-          SELECT COUNT(*),
-                 NVL(SUM(CASE WHEN NVL(x.XCMS_TYPE, 0) <> 2 OR EXISTS (
-                           SELECT 1 FROM XMNR m, XMTY t
-                            WHERE t.XMTY_ID = m.XMNR_XMTY_ID
-                              AND m.XMNR_XCMS_ID = x.XCMS_ID
-                              AND UPPER(t.XMTY_SHORTDESC) IN ({liste}))
-                          THEN 1 ELSE 0 END), 0)
-            INTO v_kartei, v_halten
-            FROM ZINV i, ZWIN w, XCMS x
-           WHERE i.ZINV_ID = {rechnung}
-             AND w.ZWIN_ID(+) = i.ZINV_ZWIN_ID
-             AND x.XCMS_ID IN (i.ZINV_XCMS_ID, w.ZWIN_INVOICE_TO_XCMS_ID);
+          SELECT {rechnung} INTO v_zinv FROM DUAL;
+          SELECT COUNT(*) INTO v_n FROM ZINV WHERE ZINV_ID = v_zinv;
+          IF v_n > 0 THEN
+{filter_sql}
+          END IF;
         EXCEPTION
           WHEN OTHERS THEN
-            v_kartei := 0;
+            v_sperren := 1;
         END;
-        IF v_kartei = 0 OR v_halten > 0 THEN
+        IF v_sperren = 1 THEN
           :NEW.WMAI_BLOCKSEND := 1;
         END IF;
       END IF;
@@ -306,8 +404,8 @@ def _norm(sql: str) -> tuple[str, tuple]:
     return re.sub(r"\s+", "", code).lower().rstrip("/"), tuple(texte)
 
 
-def _standard_rumpf(fn_pat: str, sub_pat: str, individual: bool = False, nur_xml: str = "") -> str:
-    sql = build_block_trigger_sql(fn_pat, sub_pat, individual, nur_xml)
+def _standard_rumpf(fn_pat: str, sub_pat: str, **opt) -> str:
+    sql = build_block_trigger_sql(fn_pat, sub_pat, **opt)
     return sql[sql.index("DECLARE"):]
 
 
@@ -325,11 +423,10 @@ _PRUEFUNG_IM_STANDARD = re.compile(
     r"IF NVL\(:NEW\.WMAI_SENT, 0\) = 0 THEN\s+IF (.*?) THEN\s+-- Idempotenz", re.S)
 
 
-def trigger_abweichungen(event: str, body: str, fn_pat: str, sub_pat: str,
-                         individual: bool = False, nur_xml: str = "") -> list:
+def trigger_abweichungen(event: str, body: str, fn_pat: str, sub_pat: str, **opt) -> list:
     """Was am Trigger in Suite8 nicht zum Standard passt, als Klartext-Liste.
     Leer = entspricht dem Standard zu den eingestellten Mustern und Optionen."""
-    standard = _standard_rumpf(fn_pat, sub_pat, individual, nur_xml)
+    standard = _standard_rumpf(fn_pat, sub_pat, **opt)
     if _norm(body) == _norm(standard) and set((event or "").upper().split()) - {"OR"} == {"INSERT", "UPDATE"}:
         return []
     out = []
@@ -341,7 +438,7 @@ def trigger_abweichungen(event: str, body: str, fn_pat: str, sub_pat: str,
     code, _ = _zerlegen(body or "")
     # Massstab ist der Trigger ohne Filter: Er liest nur WMAA.
     tabellen = [t for t in _tabellen(code) if t != "WMAA"]
-    if _norm(body)[0] == _norm(standard)[0] or _ohne_gruppennr(_norm(body)[0]) in _fassungen():
+    if _norm(body)[0] == _norm(standard)[0] or _ohne_gruppennr(_norm(body)[0]) in {v[2] for v in _fassungen()}:
         tabellen = []                # Standard-Fassung von Slim, nur andere Muster/Optionen
     if tabellen:
         out.append("Der Trigger liest zusätzlich aus " + ", ".join(tabellen) + ". Der Standard prüft nur, "
@@ -364,7 +461,7 @@ def trigger_abweichungen(event: str, body: str, fn_pat: str, sub_pat: str,
     return out
 
 
-_FN, _SUB, _NX = "@@DATEINAME@@", "@@BETREFF@@", "@@NURXML@@"
+_FN, _SUB, _NX, _KAT = "@@DATEINAME@@", "@@BETREFF@@", "@@NURXML@@", "@@KARTEITYP@@"
 _FN_ID, _FN_NR = _FN + "(?P<zinv_id>x)", _FN + "(?P<zinv_number>x)"
 _SUB_NR = _SUB + "(?P<zinv_number>x)"
 
@@ -376,40 +473,50 @@ def _ohne_gruppennr(code: str) -> str:
 
 
 def _varianten():
-    """Alle Fassungen des Standard-Triggers: (fn, sub, individual, nur_xml)."""
+    """Alle Fassungen des Standard-Triggers: (fn, sub, Optionen)."""
     for fn, sub in ((_FN, ""), ("", _SUB), (_FN, _SUB), ("", "")):
-        yield fn, sub, False, ""
+        yield fn, sub, dict(FILTER_AUS)
     for fn, sub in ((_FN_ID, ""), (_FN_NR, ""), ("", _SUB_NR), (_FN_ID, _SUB_NR), (_FN_NR, _SUB_NR),
                     (_FN_ID, _SUB), (_FN_NR, _SUB), (_FN, _SUB_NR)):
-        for nx in (_NX, ""):
-            yield fn, sub, True, nx
+        for kat in ((_KAT,), ()):
+            for steuer in (False, True):
+                for umsatz in (False, True):
+                    if kat or steuer or umsatz:
+                        yield fn, sub, {"karteitypen": kat, "nur_xml": _NX,
+                                        "ohne_steuer": steuer, "umsatz_ohne_steuer": umsatz}
 
 
 _FASSUNGEN = None
 
 
-def _fassungen() -> set:
+def _fassungen() -> list:
+    """Je Fassung: (fn, sub, Code ohne Gruppennummer, Textkonstanten, Optionen)."""
     global _FASSUNGEN
     if _FASSUNGEN is None:
-        _FASSUNGEN = {_ohne_gruppennr(_norm(_standard_rumpf(*v))[0]) for v in _varianten()}
+        out = []
+        for fn, sub, opt in _varianten():
+            code, texte = _norm(_standard_rumpf(fn, sub, **opt))
+            out.append((fn, sub, _ohne_gruppennr(code), texte, opt))
+        _FASSUNGEN = out
     return _FASSUNGEN
 
 
 def muster_im_trigger(event: str, body: str):
     """Ist der Trigger ein Standard-Trigger von Slim - gleich fuer welche
-    Muster und Optionen -, liefert das, was in ihm steht (Oracle-Schreibweise):
-    {"dateiname", "betreff", "individual", "nur_xml"}; Muster und nur_xml je
-    None, wenn nicht enthalten. Sonst None: Der Trigger wurde von Hand
-    veraendert."""
+    Muster und Optionen -, liefert das, was in ihm steht (Muster in
+    Oracle-Schreibweise): {"dateiname", "betreff", "karteitypen",
+    "mitgliedschaften", "ohne_steuer", "umsatz_ohne_steuer"}; Muster,
+    karteitypen (Liste) und mitgliedschaften ("DXR,PDF") je None, wenn nicht
+    enthalten. Sonst None: Der Trigger wurde von Hand veraendert."""
     if set((event or "").upper().split()) - {"OR"} != {"INSERT", "UPDATE"}:
         return None
     ist_code, ist_texte = _norm(body)
     ist_code = _ohne_gruppennr(ist_code)
-    for fn, sub, individual, nx in _varianten():
-        soll_code, soll_texte = _norm(_standard_rumpf(fn, sub, individual, nx))
-        if _ohne_gruppennr(soll_code) != ist_code or len(soll_texte) != len(ist_texte):
+    for fn, sub, soll_code, soll_texte, opt in _fassungen():
+        if soll_code != ist_code or len(soll_texte) != len(ist_texte):
             continue
-        gefunden = {"dateiname": None, "betreff": None, "individual": individual, "nur_xml": None}
+        gefunden = {"dateiname": None, "betreff": None, "karteitypen": None, "mitgliedschaften": None,
+                    "ohne_steuer": opt["ohne_steuer"], "umsatz_ohne_steuer": opt["umsatz_ohne_steuer"]}
         passt = True
         for soll, ist in zip(soll_texte, ist_texte):
             klar = ist.replace("''", "'")
@@ -419,8 +526,16 @@ def muster_im_trigger(event: str, body: str):
                     passt = False
                     break
                 gefunden[feld] = klar
-            elif soll == _NX:
-                gefunden["nur_xml"] = klar
+            elif _KAT in soll:
+                if not re.fullmatch(r"(,[^,]+)+,", klar):
+                    passt = False
+                    break
+                gefunden["karteitypen"] = klar.strip(",").split(",")
+            elif _NX in soll:
+                if not re.fullmatch(r",DXR(,[^,]+)?,", klar):
+                    passt = False
+                    break
+                gefunden["mitgliedschaften"] = klar.strip(",")
             elif soll != ist:
                 passt = False
                 break
@@ -432,16 +547,39 @@ def muster_im_trigger(event: str, body: str):
     return None
 
 
+def _muster_cfg(hotel: dict) -> tuple:
+    return (hotel.get("suite8_recognize_filename_pattern", "") or "",
+            hotel.get("suite8_recognize_subject_pattern", "") or "")
+
+
+def _unterschiede(im: dict, soll: dict) -> list:
+    """Zeilen fuer die Oberflaeche: was im Trigger steht und was eingestellt ist."""
+    def typen(v):
+        return ", ".join(typname(t) for t in v) if v else "alle (kein Filter)"
+
+    def jn(v):
+        return "ja" if v else "nein"
+    zeilen = [("Erkennung im Betreff", im["betreff"] or "–", soll["betreff"] or "–"),
+              ("Erkennung im Dateinamen", im["dateiname"] or "–", soll["dateiname"] or "–"),
+              ("Angehaltene Karteitypen", typen(im["karteitypen"]), typen(soll["karteitypen"]))]
+    if im["karteitypen"] or soll["karteitypen"]:
+        zeilen.append(("Mitgliedschaften, die immer anhalten", im["mitgliedschaften"] or "–",
+                       soll["mitgliedschaften"] or "–"))
+    zeilen.append(("Rechnungen ohne Steuerbetrag nicht anhalten", jn(im["ohne_steuer"]), jn(soll["ohne_steuer"])))
+    zeilen.append(("Rechnungen mit Umsatz ohne Steuerbuchung nicht anhalten",
+                   jn(im["umsatz_ohne_steuer"]), jn(soll["umsatz_ohne_steuer"])))
+    return [{"name": n, "im_trigger": a, "eingestellt": b, "gleich": a == b} for n, a, b in zeilen]
+
+
 @router.get("/trigger-pruefung")
 def get_trigger_pruefung() -> dict:
     """Liest den Trigger aus Suite8 (nur SELECT) und vergleicht ihn mit dem
-    Standard zu den eingestellten Mustern. angepasst: True/False, oder None,
-    wenn der Trigger fehlt oder nicht lesbar ist. muster_veraltet: True, wenn
-    es der unveraenderte Standard-Trigger ist, aber mit anderen Mustern als
-    den jetzt eingestellten (Muster geaendert, Trigger nicht neu ausgefuehrt)."""
+    Standard zu den eingestellten Mustern und Optionen. angepasst: True/False,
+    oder None, wenn der Trigger fehlt oder nicht lesbar ist. muster_veraltet:
+    True, wenn es ein unveraenderter Trigger von Slim ist, aber mit anderen
+    Mustern oder Optionen als den jetzt eingestellten."""
     hotel = load_json(CONFIG_DIR / "hotel.json", default={}) or {}
-    fn_pat = hotel.get("suite8_recognize_filename_pattern", "") or ""
-    sub_pat = hotel.get("suite8_recognize_subject_pattern", "") or ""
+    fn_pat, sub_pat = _muster_cfg(hotel)
     try:
         with get_connection() as conn:
             q = trigger_state.read_source(conn)
@@ -458,15 +596,83 @@ def get_trigger_pruefung() -> dict:
            "muster_veraltet": im_trigger is not None, "abweichungen": ab,
            "quelltext": q["body"], "error": None}
     if im_trigger is not None:
+        soll = {"dateiname": _python_to_oracle_regex(fn_pat) or None,
+                "betreff": _python_to_oracle_regex(sub_pat) or None,
+                **wirksam(fn_pat, sub_pat, **opt)}
         out["muster_im_trigger"] = {"dateiname": im_trigger["dateiname"], "betreff": im_trigger["betreff"]}
-        out["muster_eingestellt"] = {"dateiname": _python_to_oracle_regex(fn_pat) or None,
-                                     "betreff": _python_to_oracle_regex(sub_pat) or None}
-        mit = _mit_filter(fn_pat, sub_pat, opt["individual"])
-        out["individual_im_trigger"] = im_trigger["individual"]
-        out["individual_eingestellt"] = mit
-        out["nur_xml_im_trigger"] = im_trigger["nur_xml"]
-        out["nur_xml_eingestellt"] = (opt["nur_xml"].upper() or None) if mit else None
+        out["muster_eingestellt"] = {"dateiname": soll["dateiname"], "betreff": soll["betreff"]}
+        out["unterschiede"] = _unterschiede(im_trigger, soll)
     return out
+
+
+def trigger_abgleichen(ueberschreiben: bool = False, actor: str = "?") -> dict:
+    """Bringt den Trigger in Suite8 auf den Stand der Einstellungen.
+
+    {"status", "meldung", ...} mit status:
+      unveraendert   - Trigger entspricht schon den Einstellungen
+      geschrieben    - Trigger neu angelegt bzw. ersetzt
+      angepasst      - Trigger wurde von Hand veraendert und nicht angefasst
+                       (nur mit ``ueberschreiben`` wird er ersetzt)
+      nicht_pruefbar - Trigger nicht sichtbar bzw. Datenbank nicht erreichbar
+      fehler         - Schreiben gescheitert; "sql" ist der Befehl fuer den DBA
+    """
+    hotel = load_json(CONFIG_DIR / "hotel.json", default={}) or {}
+    fn_pat, sub_pat = _muster_cfg(hotel)
+    opt = optionen(hotel)
+    sql = build_block_trigger_sql(fn_pat, sub_pat, **opt)
+    rumpf = sql[sql.index("DECLARE"):]
+    try:
+        with get_connection() as conn:
+            q = trigger_state.read_source(conn)
+            if q["state"] not in ("aktiv", "inaktiv", "fehlt") or (q["state"] != "fehlt" and not q.get("body")):
+                return {"status": "nicht_pruefbar", "sql": sql,
+                        "meldung": "Der Trigger in Suite8 ist nicht prüfbar und wurde nicht geändert"
+                                   + (f" ({q['error']})" if q.get("error") else "") + "."}
+            if q.get("body"):
+                if not trigger_abweichungen(q.get("event") or "", q["body"], fn_pat, sub_pat, **opt):
+                    return {"status": "unveraendert", "meldung": "Der Trigger in Suite8 entspricht den Einstellungen."}
+                if muster_im_trigger(q.get("event") or "", q["body"]) is None and not ueberschreiben:
+                    return {"status": "angepasst",
+                            "meldung": "Der Trigger in Suite8 wurde von Hand angepasst und deshalb nicht überschrieben."}
+            res = trigger_state.write_trigger(conn, rumpf)
+    except trigger_state.TriggerSchaltFehler as e:
+        audit_jsonl.record_safe(DATA_DIR, "trigger_schreiben_fehler", details={"by": actor, "error": str(e)[:500]})
+        return {"status": "fehler", "sql": sql, "grant_sql": getattr(e, "grant_sql", None),
+                "meldung": f"Der Trigger konnte nicht geschrieben werden: {e}"}
+    except Exception as e:
+        logger.exception("Trigger nicht geschrieben")
+        return {"status": "nicht_pruefbar", "sql": sql,
+                "meldung": f"Der Trigger in Suite8 wurde nicht geändert: {str(e)[:300]}"}
+    sicherung = None
+    if res.get("vorher"):
+        try:
+            ordner = DATA_DIR / "trigger_sicherung"
+            ordner.mkdir(parents=True, exist_ok=True)
+            sicherung = ordner / f"WMAI_XRECHNUNG_BLOCK.{datetime.now().strftime('%Y%m%d-%H%M%S')}.sql"
+            sicherung.write_text(res["vorher"].rstrip() + "\n/\n", encoding="utf-8")
+        except OSError as e:
+            logger.warning("Alter Trigger nicht gesichert: %s", e)
+            sicherung = None
+    audit_jsonl.record_safe(DATA_DIR, "trigger_geschrieben",
+                            details={"by": actor, "zustand": res.get("state"), "ueberschrieben": bool(ueberschreiben),
+                                     "sicherung": sicherung.name if sicherung else None,
+                                     **{k: v for k, v in wirksam(fn_pat, sub_pat, **opt).items()}})
+    zustand = "ausgeschaltet (XRechnung ist aus)" if res.get("state") == "inaktiv" else "aktiv"
+    return {"status": "geschrieben", "zustand": res.get("state"),
+            "sicherung": sicherung.name if sicherung else None,
+            "meldung": f"Der Trigger in Suite8 wurde geschrieben und ist {zustand}."}
+
+
+class Schreiben(BaseModel):
+    ueberschreiben: bool = False
+
+
+@router.post("/trigger-schreiben")
+def post_trigger_schreiben(payload: Schreiben, request: Request) -> dict:
+    """Schreibt den Trigger zu den aktuellen Einstellungen nach Suite8 (nur
+    Rolle 'verwalten', siehe auth_api). Ein von Hand angepasster Trigger wird
+    nur mit ``ueberschreiben`` ersetzt; der alte Stand wird gesichert."""
+    return trigger_abgleichen(payload.ueberschreiben, getattr(request.state, "user", None) or "?")
 
 
 @router.get("/trigger-sql")
@@ -477,8 +683,7 @@ def get_trigger_sql() -> dict:
     Hat KEINE Auth (Slim-Konvention: bind 127.0.0.1).
     """
     hotel = load_json(CONFIG_DIR / "hotel.json", default={}) or {}
-    fn_pat = hotel.get("suite8_recognize_filename_pattern", "") or ""
-    sub_pat = hotel.get("suite8_recognize_subject_pattern", "") or ""
+    fn_pat, sub_pat = _muster_cfg(hotel)
 
     sql = build_block_trigger_sql(fn_pat, sub_pat, **optionen(hotel))
     return {

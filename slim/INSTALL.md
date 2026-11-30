@@ -264,18 +264,35 @@ DXR- oder Nur-XML-Mitgliedschaft bekommen immer eine XRechnung. Schlüssel in
 `xrechnung_mindestbetrag` (leer = keine Grenze). Der Filter gehört in diese
 Einstellung, nicht in einen von Hand geänderten Trigger.
 
-**Individualgäste nicht anhalten (Trigger):** Mit `trigger_individual_durchlassen`
-(Standard aus) enthält der Trigger-SQL von Slim zusätzlich eine Prüfung der
-Kartei. Nicht gesperrt wird eine Rechnungsmail nur, wenn alle Karteien der
-Rechnung (`ZINV_XCMS_ID` und `ZWIN_INVOICE_TO_XCMS_ID`) `XCMS_TYPE = 2` haben
-und keine die DXR- oder die Nur-XML-Mitgliedschaft hat. Die Rechnung liest der
-Trigger über die benannte Gruppe des Musters aus Betreff bzw. Dateiname
-(doppelte Rechnungsnummer: höchste `ZINV_ID`). Rechnung nicht gefunden oder
-Fehler in der Abfrage: Die Mail wird gesperrt, Slim entscheidet. Durchgelassene
-Mails sieht Slim nicht, sie stehen nicht im Protokoll. Die Einstellung wirkt
-erst, wenn der Trigger neu ausgeführt ist; `GET /api/trigger-pruefung` meldet
-den Unterschied (`individual_im_trigger`, `individual_eingestellt`,
-`nur_xml_im_trigger`, `nur_xml_eingestellt`).
+**Bedingungen im Trigger:** Im Standard sperrt der Trigger jede Rechnungsmail.
+Drei Einstellungen in `hotel.json` (alle Standard aus) lassen schon den Trigger
+Mails durchlassen:
+
+| Schlüssel | Wirkung | Empfehlung |
+|---|---|---|
+| `trigger_karteitypen_pruefen` | Gesperrt wird nur, wenn eine Kartei der Rechnung (`ZINV_XCMS_ID`, `ZWIN_INVOICE_TO_XCMS_ID`) einen Typ aus `xrechnung_karteitypen` hat (`XCCA_INTERNALCATEGORY`), keinen Typ hat oder die DXR- bzw. Nur-XML-Mitgliedschaft. | ein, wenn Karteitypen gewählt sind |
+| `trigger_ohne_steuer_durchlassen` | Nicht gesperrt, wenn die Steuerbuchungen (`ZPOS_CDT = 2`) zusammen 0 ergeben. | aus |
+| `trigger_umsatz_ohne_steuer_durchlassen` | Nicht gesperrt, wenn eine Umsatzbuchung (`ZPOS_CDT = 1`) keine Steuerbuchung hat. | aus |
+
+Die Rechnung liest der Trigger über die benannte Gruppe des Musters aus Betreff
+bzw. Dateiname (doppelte Rechnungsnummer: höchste `ZINV_ID`). Rechnung nicht
+gefunden oder Fehler in einer Abfrage: Die Mail wird gesperrt, Slim entscheidet.
+Ohne Muster mit benannter Gruppe bleibt es beim Trigger ohne Filter.
+Durchgelassene Mails sieht Slim nicht, sie stehen nicht im Protokoll.
+
+**Trigger schreiben:** Ändert das Speichern der Einstellungen den Trigger-Text,
+schreibt Slim ihn sofort (`trigger_sql.trigger_abgleichen`); von Hand geht es
+über `POST /api/trigger-schreiben` (`{"ueberschreiben": false}`, Rolle
+„verwalten“) bzw. den Knopf in der Warnung. Ablauf in
+`trigger_state.write_trigger`: Probe-Übersetzung als ausgeschalteter Trigger
+`WMAI_XRECHNUNG_PRUEF` (wird sofort wieder entfernt), dann `CREATE OR REPLACE`
+des echten Triggers; aktiv/inaktiv bleibt erhalten. Ist der echte Trigger danach
+fehlerhaft, wird der alte wiederhergestellt. Der alte Stand liegt in
+`data/trigger_sicherung/`, das Protokoll schreibt `trigger_geschrieben` bzw.
+`trigger_schreiben_fehler`. Nötiges Recht: `CREATE TRIGGER`, bei fremdem
+Tabellenbesitzer `CREATE ANY TRIGGER`. Ein von Hand angepasster Trigger wird
+nur mit `ueberschreiben: true` ersetzt. `GET /api/trigger-pruefung` liefert die
+Gegenüberstellung als `unterschiede`.
 
 **Angepasster Trigger:** Slim liest den Trigger `WMAI_XRECHNUNG_BLOCK` aus
 Suite8 (`GET /api/trigger-pruefung`, nur SELECT) und warnt oben auf

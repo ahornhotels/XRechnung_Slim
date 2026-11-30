@@ -328,16 +328,29 @@
         steht im Protokoll und im Verlauf der Rechnung. Der Mindestbetrag gilt nur für Rechnungen, nicht für
         Gutschriften. Hat der Empfänger die DXR-Mitgliedschaft (Leitweg-ID bzw. Käuferreferenz) oder die
         Nur-XML-Mitgliedschaft, bekommt er immer eine XRechnung. Ohne Auswahl bleibt alles wie bisher.</dd>
-      <dt>Warnung „angepasster Trigger“</dt>
-      <dd>Slim liest den Trigger WMAI_XRECHNUNG_BLOCK aus Suite8 und vergleicht ihn mit seinem Standard. Weicht er
-        ab, steht oben auf Konfiguration → XRechnung die Warnung „Achtung: angepasster Trigger in Suite8“; der Text
-        des Triggers lässt sich dort aufklappen. Ist es der unveränderte Standard-Trigger, aber mit anderen
-        Mustern als den jetzt eingestellten, heißt die Warnung stattdessen „Der Trigger in Suite8 passt nicht mehr
-        zu den eingestellten Mustern“ und zeigt beide Muster nebeneinander: Der Trigger enthält die Muster als
-        festen Text und muss nach jeder Änderung neu ausgeführt werden. Dasselbe gilt für die Einstellung
-        „Individualgäste nicht anhalten (Trigger)“: Sie wirkt erst, wenn der Trigger neu ausgeführt ist; bis dahin
-        heißt die Warnung „passt nicht mehr zu den Einstellungen“. Empfohlen ist der Standard-Trigger
-        (Übersicht → Trigger-SQL) zusammen mit der Einstellung „Wer bekommt eine XRechnung“.</dd>
+      <dt>Trigger in Suite8: Welche Rechnungsmails werden angehalten <span class="muted">(Einstellung, Rolle „verwalten“)</span></dt>
+      <dd>Der Trigger WMAI_XRECHNUNG_BLOCK hält Rechnungsmails an, bis Slim sie bearbeitet hat. Im Standard hält er
+        jede Rechnungsmail an und Slim entscheidet; jede Entscheidung steht im Protokoll. Im Abschnitt „Trigger in
+        Suite8“ lässt sich einstellen, was schon der Trigger nicht anhält:
+        <b>Karteityp schon im Trigger prüfen</b> (Empfehlung: ein, wenn Karteitypen angekreuzt sind),
+        <b>Rechnungen ohne Steuerbetrag nicht anhalten</b> (Empfehlung: aus) und
+        <b>Rechnungen mit Umsatz ohne Steuerbuchung nicht anhalten</b> (Empfehlung: aus). Nicht angehaltene Mails
+        verschickt Suite8 sofort, nur mit PDF; Slim sieht sie nicht, sie stehen weder in der Übersicht noch im
+        Protokoll. Findet der Trigger die Rechnung zur Mail nicht, hält er die Mail an.</dd>
+      <dt>Speichern schreibt den Trigger</dt>
+      <dd>Ändert sich beim Speichern etwas, das im Trigger steht (Erkennungsmuster, Karteitypen,
+        Nur-XML-Mitgliedschaft, Abschnitt „Trigger in Suite8“), schreibt Slim den Trigger sofort neu nach Suite8;
+        das Ergebnis steht neben „Gespeichert“. Der neue Trigger wird vorher zur Probe übersetzt, der alte im
+        Ordner <code>data/trigger_sicherung</code> gesichert. Ist XRechnung ausgeschaltet, bleibt der Trigger
+        ausgeschaltet. Fehlt dem Datenbankbenutzer das Recht, nennt Slim das fehlende Recht; der Befehl für den
+        Datenbank-Administrator steht unter Übersicht → Trigger-SQL.</dd>
+      <dt>Warnung zum Trigger</dt>
+      <dd>Slim liest den Trigger aus Suite8 und vergleicht ihn mit den Einstellungen. Passt ein Trigger von Slim
+        nicht mehr dazu, steht oben auf Konfiguration → XRechnung „Der Trigger in Suite8 passt nicht mehr zu den
+        Einstellungen“ mit einer Gegenüberstellung und dem Knopf „Trigger jetzt nach Suite8 schreiben“. Wurde der
+        Trigger von Hand verändert, heißt die Warnung „Achtung: angepasster Trigger in Suite8“; der Text des
+        Triggers lässt sich aufklappen. Ein angepasster Trigger wird beim Speichern nicht überschrieben, nur über
+        den Knopf in der Warnung und nach Rückfrage.</dd>
       <dt>Ohne XRechnung freigeben nach X Tagen <span class="muted">(Einstellung, Rolle „verwalten“)</span></dt>
       <dd>Unter <a href="/konfiguration">Konfiguration XRechnung</a> einstellbar (0 = nie). Hängt eine Mail so viele Tage
         nach Hoteldatum, gibt Slim sie frei und Suite8 verschickt sie nur mit PDF – damit keine Rechnung ewig liegen

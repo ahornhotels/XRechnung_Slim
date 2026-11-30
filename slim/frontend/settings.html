@@ -150,32 +150,48 @@ function collect(sec) {
   return values;
 }
 
-// Warnung, wenn der Trigger in Suite8 nicht dem Standard von Slim entspricht.
+// Warnung, wenn der Trigger in Suite8 nicht zu den Einstellungen passt.
 async function triggerWarnung() {
   let t;
   try { t = await api("/api/trigger-pruefung"); } catch (e) { return; }
   const w = $("trigger-warnung");
+  w.style.display = "none";
+  const quelle = `<details><summary>Trigger aus Suite8 anzeigen</summary><pre style="white-space:pre-wrap">${esc(t.quelltext)}</pre></details>`;
   if (t.muster_veraltet) {
-    // Unveraenderter Standard-Trigger, aber mit anderen Mustern als jetzt eingestellt.
-    const m = t.muster_im_trigger, e = t.muster_eingestellt, z = v => v ? `<code>${esc(v)}</code>` : "–";
-    const jn = v => v ? "ja" : "nein";
-    const musterGleich = m.betreff === e.betreff && m.dateiname === e.dateiname;
-    w.innerHTML = `<b>Achtung: Der Trigger in Suite8 ${musterGleich ? "passt nicht mehr zu den Einstellungen" : "passt nicht mehr zu den eingestellten Mustern"}.</b>
-      Bitte den Trigger-SQL neu erzeugen (Übersicht → Trigger-SQL) und in Suite8 ausführen.
+    // Unveraenderter Trigger von Slim, aber mit anderen Mustern oder Filtern als jetzt eingestellt.
+    w.innerHTML = `<b>Achtung: Der Trigger in Suite8 passt nicht mehr zu den Einstellungen.</b>
+      <button id="trigger-schreiben" data-ueberschreiben="0">Trigger jetzt nach Suite8 schreiben</button>
+      <span class="status" id="trigger-status"></span>
       <table style="margin-top:6px"><tr><th></th><th>Im Trigger</th><th>In Slim eingestellt</th></tr>
-        <tr><td>Betreff</td><td>${z(m.betreff)}</td><td>${z(e.betreff)}</td></tr>
-        <tr><td>Dateiname</td><td>${z(m.dateiname)}</td><td>${z(e.dateiname)}</td></tr>
-        <tr><td>Individualgäste nicht anhalten</td><td>${jn(t.individual_im_trigger)}</td><td>${jn(t.individual_eingestellt)}</td></tr>
-        ${t.individual_im_trigger || t.individual_eingestellt ? `<tr><td>Nur-XML-Mitgliedschaft</td><td>${z(t.nur_xml_im_trigger)}</td><td>${z(t.nur_xml_eingestellt)}</td></tr>` : ""}</table>
-      <details><summary>Trigger aus Suite8 anzeigen</summary><pre style="white-space:pre-wrap">${esc(t.quelltext)}</pre></details>`;
+        ${(t.unterschiede || []).map(u => `<tr${u.gleich ? ' class="muted"' : ""}><td>${esc(u.name)}</td><td><code>${esc(u.im_trigger)}</code></td><td><code>${esc(u.eingestellt)}</code></td></tr>`).join("")}</table>
+      ${quelle}`;
+    w.style.display = "block";
+    return;
+  }
+  if (t.state === "fehlt") {
+    w.innerHTML = `<b>Achtung: Der Trigger WMAI_XRECHNUNG_BLOCK fehlt in Suite8.</b>
+      <button id="trigger-schreiben" data-ueberschreiben="0">Trigger jetzt nach Suite8 schreiben</button>
+      <span class="status" id="trigger-status"></span>`;
     w.style.display = "block";
     return;
   }
   if (!t.angepasst) return;
   w.innerHTML = `<b>Achtung: angepasster Trigger in Suite8.</b>
     Der Trigger WMAI_XRECHNUNG_BLOCK entspricht nicht dem Standard von Slim.
-    <details><summary>Trigger aus Suite8 anzeigen</summary><pre style="white-space:pre-wrap">${esc(t.quelltext)}</pre></details>`;
+    Beim Speichern der Einstellungen wird er nicht überschrieben.
+    <button class="secondary" id="trigger-schreiben" data-ueberschreiben="1">Mit dem Trigger aus den Einstellungen überschreiben</button>
+    <span class="status" id="trigger-status"></span>
+    ${quelle}`;
   w.style.display = "block";
+}
+
+// Ergebnis des Trigger-Schreibens als Text; bei fehlendem Recht mit dem Befehl fuer den DBA.
+function triggerMeldung(r) {
+  let html = esc(r.meldung || "");
+  if (r.grant_sql) html += ` Fehlendes Recht: <code>${esc(r.grant_sql)}</code>`;
+  if (r.sicherung) html += ` Der alte Trigger ist gesichert (data/trigger_sicherung/${esc(r.sicherung)}).`;
+  if (r.status === "fehler" || r.status === "nicht_pruefbar") html += ` Der Befehl für den Datenbank-Administrator steht unter Übersicht → Trigger-SQL.`;
+  return html;
 }
 
 // Karteitypen, wie sie jetzt in Suite8 stehen - unter der Auswahl "Karteitypen mit XRechnung".
@@ -230,6 +246,12 @@ document.addEventListener("click", async (e) => {
     try {
       const r = await api("/api/settings/" + sec.id, "PUT", { values: collect(sec) });
       status.className = "status ok"; status.textContent = "Gespeichert.";
+      if (r.trigger) {
+        const gut = r.trigger.status === "geschrieben" || r.trigger.status === "unveraendert";
+        status.className = "status " + (gut ? "ok" : "bad");
+        status.innerHTML = "Gespeichert. " + triggerMeldung(r.trigger);
+        triggerWarnung();
+      }
       if (r.restart) $("restart-banner").style.display = "block";
       for (const f of sec.fields) if (f.type === "secret") $("f-" + f.key).value = "";
     } catch (err) {
@@ -237,6 +259,23 @@ document.addEventListener("click", async (e) => {
       if (err.detail && typeof err.detail === "object")
         for (const [k, v] of Object.entries(err.detail)) { const el = $("e-" + k); if (el) el.textContent = v; }
     }
+  }
+  if (e.target.id === "trigger-schreiben") {
+    const ueber = e.target.dataset.ueberschreiben === "1";
+    if (!confirm(ueber
+        ? "Den von Hand angepassten Trigger in Suite8 durch den Trigger aus den Einstellungen ersetzen? Der alte Trigger wird gesichert."
+        : "Den Trigger jetzt nach Suite8 schreiben?")) return;
+    const st = $("trigger-status");
+    st.className = "status"; st.textContent = "Schreibt …";
+    try {
+      const r = await api("/api/trigger-schreiben", "POST", { ueberschreiben: ueber });
+      if (r.status === "geschrieben" || r.status === "unveraendert") {
+        await triggerWarnung();
+        const w = $("trigger-warnung");
+        if (w.style.display === "none") { w.innerHTML = `<span class="status ok">${triggerMeldung(r)}</span>`; w.style.display = "block"; }
+      } else { st.className = "status bad"; st.innerHTML = triggerMeldung(r); }
+    } catch (err) { st.className = "status bad"; st.textContent = err.message; }
+    return;
   }
   if (e.target.id === "dbtest") {
     const status = e.target.closest(".card").querySelector(".status");

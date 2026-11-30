@@ -295,40 +295,69 @@ Zahlbetrag. Rechnungen bis 250 Euro brutto sind Kleinbetragsrechnungen und
 von der Pflicht zur E-Rechnung ausgenommen. Ob das Haus solche Rechnungen
 trotzdem als XRechnung verschicken will, entscheidet es hier.</p>
 <h3>Was es nicht ist</h3>
-<p>Die Auswahl ändert nichts am Trigger in Suite8. Enthält der Trigger eigene
-Filter, sieht Slim die dort durchgelassenen Mails nie; darauf weist die
-Warnung oben auf dieser Seite hin.</p>
+<p>Die Auswahl allein ändert nichts am Trigger in Suite8: Er hält weiter jede
+Rechnungsmail an, entschieden wird in Slim. Soll schon der Trigger nach
+Karteityp unterscheiden, schalten Sie im Abschnitt „Trigger in Suite8“ die
+Einstellung „Karteityp schon im Trigger prüfen“ ein.</p>
 """
 
 
-_INFO_TRIGGER_INDIVIDUAL = """
-<h3>Was die Einstellung ändert</h3>
-<p>Ausgeschaltet (Standard) sperrt der Trigger in Suite8 jede Rechnungsmail.
-Slim liest die Rechnung und entscheidet nach „Karteitypen mit XRechnung“ und
-Mindestbetrag; jede Freigabe steht im Protokoll.</p>
-<p>Eingeschaltet prüft schon der Trigger die Kartei. Rechnungsmails an
-Individualgäste werden nicht gesperrt und gehen sofort hinaus, nur mit PDF –
-auch wenn der Dienst Slim nicht läuft.</p>
-<h3>Wann der Trigger weiterhin sperrt</h3>
+_INFO_TRIGGER = """
+<h3>Was der Trigger tut</h3>
+<p>Der Trigger <b>WMAI_XRECHNUNG_BLOCK</b> in Suite8 hält Rechnungsmails an, bis
+Slim sie bearbeitet hat. Im Standard hält er <b>jede</b> Rechnungsmail an; Slim
+liest die Rechnung und entscheidet dann (Karteityp, Mindestbetrag). Jede
+Entscheidung steht im Protokoll.</p>
+<p>Mit den Einstellungen dieses Abschnitts entscheidet schon der Trigger, welche
+Mails er gar nicht erst anhält. Solche Mails verschickt Suite8 sofort, nur mit
+PDF – auch wenn der Dienst Slim nicht läuft.</p>
+<h3>Die Einstellungen und die Empfehlung</h3>
+<table>
+<tr><th>Einstellung</th><th>Empfehlung</th><th>Warum</th></tr>
+<tr><td>Karteityp schon im Trigger prüfen</td><td><b>ein</b>, wenn bei
+„Karteitypen mit XRechnung“ Typen angekreuzt sind</td><td>Mails an Gäste werden
+nicht angehalten und nicht verzögert. Das Ergebnis ist dasselbe wie bei der
+Prüfung in Slim, nur ohne Eintrag im Protokoll.</td></tr>
+<tr><td>Rechnungen ohne Steuerbetrag nicht anhalten</td><td><b>aus</b></td>
+<td>Slim erzeugt auch für solche Rechnungen eine gültige XRechnung. Eingeschaltet
+gehen sie ohne XRechnung hinaus, auch an Empfänger mit Leitweg-ID.</td></tr>
+<tr><td>Rechnungen mit Umsatz ohne Steuerbuchung nicht anhalten</td><td><b>aus</b></td>
+<td>Umsatz ohne Steuerbuchung ist meist ein Buchungsfehler. Slim hält die
+Rechnung an und meldet den Fehler. Eingeschaltet geht sie unbemerkt ohne
+XRechnung hinaus.</td></tr>
+</table>
+<h3>Was immer gilt und nicht einstellbar ist</h3>
 <ul>
-<li>Die Rechnungskartei oder der abweichende Rechnungsempfänger des
-Rechnungsfensters ist kein Individualgast (Firma, Reisebüro,
-Reservierungsstelle).</li>
-<li>Eine dieser Karteien hat die DXR-Mitgliedschaft (Leitweg-ID bzw.
-Käuferreferenz) oder die Nur-XML-Mitgliedschaft.</li>
-<li>Der Trigger findet die Rechnung zur Mail nicht oder die Abfrage scheitert.
-Dann entscheidet wie bisher Slim.</li>
+<li>Angehalten werden nur Mails, die die Erkennungsmuster (Betreff, Dateiname)
+als Rechnungsmail erkennen.</li>
+<li>Hängt schon eine XRechnung an der Mail, hält der Trigger sie nicht noch
+einmal an.</li>
+<li><b>Im Zweifel anhalten:</b> Findet der Trigger die Rechnung zur Mail nicht
+oder scheitert eine Abfrage, hält er die Mail an und Slim entscheidet.</li>
+<li>Karteityp: Geprüft werden die Rechnungskartei und der abweichende
+Rechnungsempfänger des Rechnungsfensters. Hat eine davon einen angekreuzten Typ,
+keinen Typ, die DXR-Mitgliedschaft (Leitweg-ID bzw. Käuferreferenz) oder die
+Nur-XML-Mitgliedschaft, wird angehalten.</li>
+</ul>
+<h3>Speichern schreibt den Trigger</h3>
+<p>Ändert sich beim Speichern etwas, das im Trigger steht (dieser Abschnitt,
+die Erkennungsmuster, die Karteitypen, die Nur-XML-Mitgliedschaft), schreibt
+Slim den Trigger sofort neu nach Suite8. Das Ergebnis steht neben
+„Gespeichert“.</p>
+<ul>
+<li>Der neue Trigger wird zuerst zur Probe übersetzt. Ist er fehlerhaft, bleibt
+der alte unverändert.</li>
+<li>Der alte Trigger wird im Ordner <code>data/trigger_sicherung</code>
+gesichert. Ist XRechnung ausgeschaltet, bleibt der Trigger ausgeschaltet.</li>
+<li>Ein <b>von Hand angepasster</b> Trigger wird nicht automatisch
+überschrieben. Die Warnung oben auf der Seite bietet das Überschreiben an.</li>
+<li>Fehlt dem Datenbankbenutzer das Recht, zeigt Slim den Befehl für den
+Datenbank-Administrator an.</li>
 </ul>
 <h3>Was Sie beachten müssen</h3>
-<ul>
-<li>Die Einstellung wirkt erst, wenn der Trigger in Suite8 neu ausgeführt ist
-(Übersicht → Trigger-SQL). Passen Einstellung und Trigger nicht zusammen, weist
-eine Warnung oben auf dieser Seite darauf hin.</li>
-<li>Durchgelassene Mails sieht Slim nicht: kein Eintrag in Übersicht, Archiv
-oder Protokoll. Eine XRechnung lässt sich auf der Seite „Rechnung“
-nachträglich erzeugen.</li>
-<li>Individualgast heißt im Trigger: Kartei mit XCMS_TYPE = 2.</li>
-</ul>
+<p>Mails, die der Trigger nicht anhält, sieht Slim nicht: kein Eintrag in
+Übersicht, Archiv oder Protokoll. Eine XRechnung lässt sich auf der Seite
+„Rechnung“ nachträglich erzeugen.</p>
 """
 
 
@@ -356,7 +385,11 @@ SECTIONS: tuple[Section, ...] = (
     Section("empfaenger", "Wer bekommt eine XRechnung", (
         Setting("xrechnung_karteitypen", H, "Karteitypen mit XRechnung", "Nur Rechnungen an Karteien dieser Typen bekommen eine XRechnung. Alle anderen gibt Slim sofort frei: Suite8 verschickt sie ohne XRechnung, nur mit PDF. Nichts angekreuzt = alle Typen. Ausnahme: Hat der Rechnungsempfänger die DXR-Mitgliedschaft (Leitweg-ID bzw. Käuferreferenz) oder die Nur-XML-Mitgliedschaft, bekommt er immer eine XRechnung.", type="multi", default=[], check=_karteitypen, choices_from=karteitypen_auswahl, info=_INFO_EMPFAENGER),
         Setting("xrechnung_mindestbetrag", H, "Keine XRechnung unter Betrag (brutto)", "Rechnungen mit einem Bruttobetrag unter diesem Wert gehen ohne XRechnung hinaus, nur mit PDF. Genau dieser Betrag bekommt eine XRechnung. Gilt nur für Rechnungen (Art 380), nicht für Gutschriften und nicht für Beträge von 0,00 oder darunter. Leer oder 0 = keine Grenze. Gleiche Ausnahme wie beim Karteityp.", check=_mindestbetrag, default="", info=_INFO_EMPFAENGER),
-        Setting("trigger_individual_durchlassen", H, "Individualgäste nicht anhalten (Trigger)", "Ein: Der Trigger in Suite8 hält Rechnungsmails an Individualgäste gar nicht erst an; Suite8 verschickt sie sofort, nur mit PDF. Slim sieht diese Mails nicht – sie stehen weder in der Übersicht noch im Protokoll. Angehalten wird weiterhin, sobald eine Kartei der Rechnung (Rechnungskartei oder abweichender Rechnungsempfänger des Fensters) kein Individualgast ist oder die DXR- bzw. Nur-XML-Mitgliedschaft hat. Wirkt erst, wenn der Datenbank-Administrator den Trigger neu ausführt (Übersicht → Trigger-SQL); auch nach jeder Änderung dieser Einstellung, der Muster oder der Nur-XML-Mitgliedschaft den Trigger neu ausführen.", type="bool", default=False, info=_INFO_TRIGGER_INDIVIDUAL),
+    ), page="xrechnung"),
+    Section("trigger", "Trigger in Suite8: Welche Rechnungsmails werden angehalten", (
+        Setting("trigger_karteitypen_pruefen", H, "Karteityp schon im Trigger prüfen", "Ein: Der Trigger hält nur Rechnungsmails an, bei denen die Rechnungskartei oder der abweichende Rechnungsempfänger des Fensters einen bei „Karteitypen mit XRechnung“ angekreuzten Typ hat, keinen Typ hat oder die DXR- bzw. Nur-XML-Mitgliedschaft. Alle anderen (z. B. Individualgäste) verschickt Suite8 sofort, nur mit PDF; Slim sieht diese Mails nicht, sie stehen weder in der Übersicht noch im Protokoll. Ohne angekreuzte Karteitypen ohne Wirkung. Empfehlung: ein, wenn Karteitypen angekreuzt sind. Speichern schreibt den Trigger neu nach Suite8.", type="bool", default=False, info=_INFO_TRIGGER),
+        Setting("trigger_ohne_steuer_durchlassen", H, "Rechnungen ohne Steuerbetrag nicht anhalten", "Ein: Ergeben die Steuerbuchungen einer Rechnung zusammen 0 (oder hat sie keine), hält der Trigger die Mail nicht an; sie geht ohne XRechnung hinaus, auch an Empfänger mit Leitweg-ID. Empfehlung: aus – Slim erzeugt auch für solche Rechnungen eine XRechnung. Speichern schreibt den Trigger neu nach Suite8.", type="bool", default=False, info=_INFO_TRIGGER),
+        Setting("trigger_umsatz_ohne_steuer_durchlassen", H, "Rechnungen mit Umsatz ohne Steuerbuchung nicht anhalten", "Ein: Enthält eine Rechnung eine Umsatzbuchung ohne Steuerbuchung, hält der Trigger die Mail nicht an; sie geht ohne XRechnung hinaus. Empfehlung: aus – ausgeschaltet hält Slim die Rechnung an und meldet den Buchungsfehler. Speichern schreibt den Trigger neu nach Suite8.", type="bool", default=False, info=_INFO_TRIGGER),
     ), page="xrechnung"),
     Section("bestellnummer", "Bestellnummer (BT-13)", (
         Setting("bt13_feld", H, "Feld für die Bestellnummer (nur für Installer)", "Suite8-Feld der Reservierung (Tabelle YRES oder YRCF), dessen Inhalt als Bestellnummer des Käufers (BT-13) in der XRechnung steht – zum Beispiel die Voucher-Nummer eines Reiseveranstalters. aus = kein BT-13. Einstellung für Installer: Vorher prüfen, ob das Feld nicht schon anders genutzt wird, und es per Screen Painting in die Reservierungsmaske einbinden.", type="select", choices=("",), labels=(("", "aus – kein BT-13"),), choices_from=bt13_feldauswahl, check=_bt13_feld, default=BT13_FELD_STANDARD, info=_INFO_BT13),
