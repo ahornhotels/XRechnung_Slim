@@ -35,6 +35,7 @@ import threading
 from fastapi import FastAPI
 from fastapi.responses import FileResponse, RedirectResponse
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
+from apscheduler.triggers.cron import CronTrigger
 from apscheduler.triggers.interval import IntervalTrigger
 
 from core.config_loader import load_app_settings, load_hotel_config, CONFIG_DIR
@@ -55,6 +56,7 @@ from slim.api_slim import auth_api as auth_api_module
 from slim.api_slim import settings_api as settings_api_module
 from slim.core_slim import access
 from slim.core_slim import audit_jsonl
+from slim.core_slim import auto_update
 from slim.core_slim.clock import now_local
 from slim.jobs_slim import poller
 
@@ -207,6 +209,11 @@ _scheduler = AsyncIOScheduler()
 def _run_poller_safely():
     """APScheduler-Callback. Updated den Shared-State für das Status-API."""
     state = status_api.get_state()
+    # Nicht waehrend des naechtlichen Updates: Der Neustart danach soll keine
+    # Rechnungsmail mitten in der Verarbeitung treffen.
+    if not auto_update.SPERRE.acquire(blocking=False):
+        logger.info("Poller-Lauf ausgelassen: Update läuft")
+        return
     try:
         summary = poller.run_once(data_dir=DATA_DIR)
     except Exception as e:
@@ -215,6 +222,8 @@ def _run_poller_safely():
             DATA_DIR, "poller_crash", details={"error": str(e)[:400]},
         )
         summary = {"crash": True, "error": str(e)[:400]}
+    finally:
+        auto_update.SPERRE.release()
     state["last_run"] = now_local().isoformat()
     state["last_run_summary"] = summary
 
@@ -252,6 +261,14 @@ async def _startup():
             trigger=IntervalTrigger(seconds=interval),
             id="slim_suite8_attach_poller",
             max_instances=1, coalesce=True, misfire_grace_time=60,
+            replace_existing=True,
+        )
+        # Kanal AHORN: naechtliches Update um 03:10 Uhr (Ortszeit des Servers).
+        _scheduler.add_job(
+            auto_update.run_nightly, kwargs={"data_dir": DATA_DIR},
+            trigger=CronTrigger(hour=auto_update.STUNDE, minute=auto_update.MINUTE),
+            id="slim_auto_update",
+            max_instances=1, coalesce=True, misfire_grace_time=3600,
             replace_existing=True,
         )
         _scheduler.start()
