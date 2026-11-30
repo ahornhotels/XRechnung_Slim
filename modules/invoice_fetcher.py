@@ -627,6 +627,15 @@ def fetch_invoice(zinv_id: int) -> Optional[dict]:
 
         _resolve_billing_reference_from_payment(cur, header)
 
+        # Gutschrift ohne Bezug: Liegt es an einer Anzahlung, die ohne Verweis
+        # auf ihre Anzahlungsrechnung abgebucht wurde? Dann nennt der
+        # Validator diesen Grund statt "Storno mit Bezug anlegen".
+        ohne_verweis = []
+        if (header.get("invoicetypecode") == "381"
+                and not str(header.get("billingreferenceid") or "").strip()
+                and not deposit_refund and not is_void_storno(_provisional)):
+            ohne_verweis = anzahlung_ohne_verweis(cur, zinv_id)
+
         return {
             "zinv_id": zinv_id,
             "header": header,
@@ -639,6 +648,7 @@ def fetch_invoice(zinv_id: int) -> Optional[dict]:
             **({"deposit_refund": True,
                 "billing_references": _provisional["billing_references"]} if deposit_refund else {}),
             "rundungsausgleich": _rundungsausgleich(),
+            **({"anzahlung_ohne_verweis": ohne_verweis} if ohne_verweis else {}),
         }
 
 
@@ -714,6 +724,32 @@ def _resolve_billing_reference_from_payment(cur, header: dict) -> None:
             logger.info(
                 "BillingReference aus Zahlungs-Kommentar aufgeloest: %s", row[0])
             return
+
+
+# Abbuchung einer Anzahlung OHNE Verweis auf die Anzahlungsrechnung: negativer
+# Anzahlungsartikel (ZDCO_DEPOSIT=1), ZPOS_DEPOSIT_ZINV_ID leer. So gebucht
+# kann Slim die Anzahlung nicht abziehen; die Zeile zaehlt als normale
+# Minusposition.
+_ANZAHLUNG_OHNE_VERWEIS_SQL = """
+select distinct n.zpos_descript
+  from zpil p, zpos n, zdco d
+ where p.zpil_zinv_id = :zinv_id and n.zpos_id = p.zpil_zpos_id
+   and d.zdco_id = n.zpos_zdco_id and d.zdco_deposit = 1
+   and n.zpos_cdt = 1 and n.zpos_grossunitprice * n.zpos_quantity < 0
+   and n.zpos_deposit_zinv_id is null"""
+
+
+def anzahlung_ohne_verweis(cur, zinv_id: int) -> list[str]:
+    """Namen der Anzahlungsartikel, die auf dieser Rechnung negativ und ohne
+    Verweis auf eine Anzahlungsrechnung gebucht sind. Dient nur der
+    Fehlermeldung; scheitert die Abfrage (aeltere Suite8 ohne die Spalten),
+    kommt eine leere Liste und es bleibt bei der bisherigen Meldung."""
+    try:
+        cur.execute(_ANZAHLUNG_OHNE_VERWEIS_SQL, {"zinv_id": zinv_id})
+        return sorted({str(r[0]).strip() for r in cur.fetchall() if r[0] and str(r[0]).strip()})
+    except Exception as e:
+        logger.warning("Anzahlung ohne Verweis nicht pruefbar (ZINV %s): %s", zinv_id, e)
+        return []
 
 
 def is_void_storno(invoice: dict) -> bool:
