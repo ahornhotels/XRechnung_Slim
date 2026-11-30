@@ -162,7 +162,25 @@ def validate(invoice: dict) -> list[dict]:
 
     # CreditNote-Pflichtfeld: BillingReference auf Original-Rechnung
     if (header.get("invoicetypecode") or "") == "381":
-        if not (header.get("billingreferenceid") or "").strip():
+        artikel = invoice.get("anzahlung_ohne_verweis") or []
+        if not (header.get("billingreferenceid") or "").strip() and artikel:
+            # Keine echte Gutschrift: Die Anzahlung wurde ohne Verweis auf
+            # ihre Anzahlungsrechnung abgebucht und zaehlt deshalb als
+            # normale Minusposition - die Netto-Summe wird negativ.
+            issues.append({
+                "field":    "deposit",
+                "severity": "error",
+                "message":  (
+                    "Anzahlung falsch gebucht: Die Abbuchung der Anzahlung ("
+                    + ", ".join(artikel) + ") hat in Suite8 keinen Verweis auf "
+                    "die Anzahlungsrechnung. Slim kann sie deshalb nicht als "
+                    "Anzahlung abziehen; die Netto-Summe der Rechnung ist "
+                    "negativ. Bitte die Anzahlung in Suite8 richtig verrechnen "
+                    "und die Rechnung neu erstellen, oder die Mail ohne "
+                    "XRechnung freigeben."
+                ),
+            })
+        elif not (header.get("billingreferenceid") or "").strip():
             issues.append({
                 "field":    "billing_reference",
                 "severity": "error",
