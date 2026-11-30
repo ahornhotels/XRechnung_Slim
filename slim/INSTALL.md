@@ -241,6 +241,12 @@ Anzahlungsrechnung, auch mehrere. Der Empfänger wird nicht mit dem der
 Anzahlungsrechnung verglichen. Fehlt Nummer oder Datum der Anzahlungsrechnung
 oder stehen Plus-Anzahlungszeilen dabei, bleibt die Rechnung gesperrt.
 
+**Anzahlung falsch gebucht:** Wird eine Rechnung nur deshalb als Gutschrift
+ohne Bezug erkannt, weil ein Anzahlungsartikel (`ZDCO_DEPOSIT = 1`) negativ und
+ohne `ZPOS_DEPOSIT_ZINV_ID` gebucht ist, lautet die Fehlermeldung „Anzahlung
+falsch gebucht“ mit dem Namen des Artikels statt „Gutschrift braucht Bezug“.
+Slim fängt den Fall nicht ab; die Buchung ist in Suite8 zu korrigieren.
+
 **Ohne XRechnung freigeben (nur PDF):** Für eine hängende Rechnungsmail, die
 sich nicht als XRechnung abbilden lässt (z. B. reine Umbuchung einer Anzahlung
 ohne Leistung), gibt es bei wartenden Rechnungen mit Fehlertext diesen Knopf,
