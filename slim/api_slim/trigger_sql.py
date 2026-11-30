@@ -42,6 +42,13 @@ def _python_to_oracle_regex(pattern: str) -> str:
     return converted.replace("(?:", "(")
 
 
+def _einzeilig(text: str) -> str:
+    """Fuer Kommentarzeilen im erzeugten SQL: Steuerzeichen (Zeilenumbruch!)
+    werden zu Leerzeichen, sonst koennte ein eingestellter Wert die
+    Kommentarzeile verlassen und als SQL ausgefuehrt werden."""
+    return re.sub("[" + chr(0) + "-" + chr(31) + chr(127) + chr(0x85) + chr(0x2028) + chr(0x2029) + "]", " ", text or "")
+
+
 def gruppen_nr(pattern: str, namen=("zinv_id", "zinv_number")):
     """(Name, Nummer) der benannten Gruppe im Muster, so wie Oracle sie nach
     der Umwandlung zaehlt - dort ist auch jedes ``(?:...)`` eine zaehlende
@@ -162,10 +169,10 @@ def build_block_trigger_sql(fn_pat: str, sub_pat: str, individual: bool = False,
 -- Bitte als V8LIVE oder Suite8-DBA EINMALIG ausfuehren.
 -- Pattern aus aktueller hotel.json (Python-Named-Groups
 -- in Oracle-POSIX-Syntax umgewandelt):
---   filename (Python): {fn_pat or '<leer>'}
---   subject  (Python): {sub_pat or '<leer>'}
---   filename (Oracle): {fn_pat_ora or '<leer>'}
---   subject  (Oracle): {sub_pat_ora or '<leer>'}
+--   filename (Python): {_einzeilig(fn_pat) or '<leer>'}
+--   subject  (Python): {_einzeilig(sub_pat) or '<leer>'}
+--   filename (Oracle): {_einzeilig(fn_pat_ora) or '<leer>'}
+--   subject  (Oracle): {_einzeilig(sub_pat_ora) or '<leer>'}
 """
     rechnung = _rechnung_ausdruck(fn_pat, sub_pat) if individual else None
     if individual and rechnung is None:
@@ -173,14 +180,14 @@ def build_block_trigger_sql(fn_pat: str, sub_pat: str, individual: bool = False,
                  "-- Rechnung - der Trigger sperrt deshalb jede Rechnungsmail.\n")
     if rechnung is not None:
         codes = ["DXR"]
-        code = (nur_xml or "").strip().upper()
+        code = _einzeilig(nur_xml).strip().upper()
         if code and code not in codes:
             codes.append(code)
         liste = ", ".join("'" + c.replace("'", "''") + "'" for c in codes)
         return kopf + f"""\
 -- Individualgaeste nicht anhalten: eingeschaltet. Mails zu Rechnungen, deren
 -- Karteien alle Individualgaeste sind (XCMS_TYPE = 2) und keine der
--- Mitgliedschaften {liste} haben, werden nicht gesperrt.
+-- Mitgliedschaften {_einzeilig(liste)} haben, werden nicht gesperrt.
 CREATE OR REPLACE TRIGGER WMAI_XRECHNUNG_BLOCK
 BEFORE INSERT OR UPDATE OF WMAI_NO_OF_ATTEMPTS, WMAI_SENT
 ON WMAI

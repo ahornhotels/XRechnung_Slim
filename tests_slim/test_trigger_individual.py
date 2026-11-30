@@ -78,6 +78,21 @@ def test_hochkomma_in_muster_und_mitgliedschaft_wird_maskiert():
     assert "'P''X'" in sql
 
 
+def test_zeilenumbruch_in_einstellungen_verlaesst_keine_kommentarzeile():
+    """Ein Wert mit Zeilenumbruch darf im erzeugten SQL nicht als eigene Zeile stehen."""
+    boese = "PDF
+DROP TABLE WMAI;"
+    sql = ts.build_block_trigger_sql("", SUB + "
+DROP TABLE ZINV;", individual=True, nur_xml=boese)
+    for zeile in sql.splitlines():
+        if "DROP TABLE" in zeile:
+            assert zeile.lstrip().startswith("--") or "'" in zeile.split("DROP TABLE")[0], zeile
+    assert not any(z.strip().startswith("DROP") for z in sql.splitlines())
+    ohne = ts.build_block_trigger_sql("", SUB + "
+DROP TABLE ZINV;")
+    assert not any(z.strip().startswith("DROP") for z in ohne.splitlines())
+
+
 def test_ohne_lesbare_rechnungsnummer_bleibt_es_beim_standard():
     """Ohne Muster kennt der Trigger die Rechnung nicht - dann sperrt er alles wie bisher."""
     sql = ts.build_block_trigger_sql("", "", individual=True)
