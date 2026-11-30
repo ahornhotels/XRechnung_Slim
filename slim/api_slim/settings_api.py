@@ -340,6 +340,7 @@ def _put_section(section_id: str, payload: Values, request: Request):
     if not changes:
         return {"ok": True, "restart": False}
     with _WRITE_LOCK:
+        trigger_vorher = _trigger_rumpf()
         files: dict[str, dict] = {}
         for key, (kind, value) in changes.items():
             s = by_key[key]
@@ -352,7 +353,29 @@ def _put_section(section_id: str, payload: Values, request: Request):
         audit_jsonl.record_safe(DATA_DIR, "settings_changed",
                                 details={"by": _actor(request), "file": name, "section": section_id,
                                          "keys": sorted(k for k in changes if by_key[k].file == name)})
-    return {"ok": True, "restart": restart}
+    out = {"ok": True, "restart": restart}
+    # Hat sich etwas geaendert, das im Suite8-Trigger steht (Muster, Filter)?
+    # Dann den Trigger sofort nachziehen. Ein von Hand angepasster Trigger
+    # wird dabei nicht ueberschrieben.
+    if "hotel.json" in files and trigger_vorher is not None and _trigger_rumpf() != trigger_vorher:
+        try:
+            from slim.api_slim import trigger_sql
+            out["trigger"] = trigger_sql.trigger_abgleichen(False, _actor(request))
+        except Exception as e:      # Einstellungen sind gespeichert - das Ergebnis nur melden
+            logger.exception("Trigger nach dem Speichern nicht abgeglichen")
+            out["trigger"] = {"status": "fehler", "meldung": f"Der Trigger wurde nicht geschrieben: {str(e)[:300]}"}
+    return out
+
+
+def _trigger_rumpf() -> Optional[str]:
+    """Rumpf des Triggers zu den gespeicherten Einstellungen; None, wenn nicht ermittelbar."""
+    try:
+        from slim.api_slim import trigger_sql
+        hotel = _load("hotel.json")
+        sql = trigger_sql.build_block_trigger_sql(*trigger_sql._muster_cfg(hotel), **trigger_sql.optionen(hotel))
+        return sql[sql.index("DECLARE"):]
+    except Exception:
+        return None
 
 
 def _restart_service() -> None:

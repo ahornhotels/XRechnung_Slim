@@ -148,3 +148,140 @@ def set_enabled(conn, enabled: bool) -> dict:
     except Exception as e:
         raise TriggerSchaltFehler(str(e)[:500]) from e
     return read_state(conn)
+
+
+# ─────────────────────────── Trigger schreiben ───────────────────────────
+
+PRUEF_NAME = "WMAI_XRECHNUNG_PRUEF"
+_AUSLOESER = "BEFORE INSERT OR UPDATE OF WMAI_NO_OF_ATTEMPTS, WMAI_SENT"
+
+
+def _ddl(owner: str, tab_owner: str, name: str, rumpf: str, disabled: bool) -> str:
+    return (f'CREATE OR REPLACE TRIGGER "{owner}"."{name}"\n{_AUSLOESER}\n'
+            f'ON "{tab_owner}"."{_TABLE}"\nFOR EACH ROW\n' + ("DISABLE\n" if disabled else "") + rumpf)
+
+
+def _uebersetzt(cur, owner: str, name: str) -> Optional[bool]:
+    """True = Trigger ohne Fehler uebersetzt, False = fehlerhaft, None = nicht sichtbar."""
+    cur.execute("SELECT status FROM all_objects WHERE object_type = 'TRIGGER' "
+                "AND owner = :o AND object_name = :n", {"o": owner, "n": name})
+    row = cur.fetchone()
+    if not row:
+        return None
+    return str(row[0] or "").upper() == "VALID"
+
+
+def _fehlertext(cur, owner: str, name: str) -> str:
+    try:
+        cur.execute("SELECT line, text FROM all_errors WHERE type = 'TRIGGER' AND owner = :o "
+                    "AND name = :n ORDER BY sequence", {"o": owner, "n": name})
+        return "; ".join(f"Zeile {r[0]}: {str(r[1]).strip()}" for r in cur.fetchall())[:800]
+    except Exception:
+        return ""
+
+
+def _alte_ddl(cur, owner: str) -> Optional[str]:
+    """Anlege-Befehl des vorhandenen Triggers, zum Sichern und Zuruecksetzen."""
+    for sicht in ("all_triggers", "sys.dba_triggers"):
+        try:
+            cur.execute(f"SELECT description, when_clause, trigger_body FROM {sicht} "
+                        "WHERE trigger_name = :n AND owner = :o", {"n": TRIGGER_NAME, "o": owner})
+            row = cur.fetchone()
+        except Exception:
+            continue
+        if row and row[2]:
+            body = row[2].read() if hasattr(row[2], "read") else row[2]
+            wann = f"WHEN ({str(row[1]).strip()})\n" if row[1] else ""
+            return f"CREATE OR REPLACE TRIGGER {str(row[0] or '').rstrip()}\n{wann}{str(body)}"
+    return None
+
+
+def _zuruecksetzen(cur, owner: str, user: str, alt: Optional[str], war_inaktiv: bool) -> None:
+    """Nach einem fehlgeschlagenen Schreiben: alten Trigger wiederherstellen,
+    oder den neuen entfernen, wenn es vorher keinen gab."""
+    if not alt:
+        cur.execute(f'DROP TRIGGER "{owner}"."{TRIGGER_NAME}"')
+        return
+    # Der gesicherte Befehl nennt Namen ohne Schema: im Schema des Besitzers ausfuehren.
+    cur.execute(f'ALTER SESSION SET CURRENT_SCHEMA = "{owner}"')
+    try:
+        cur.execute(alt)
+        if war_inaktiv:
+            cur.execute(f'ALTER TRIGGER "{owner}"."{TRIGGER_NAME}" DISABLE')
+    finally:
+        cur.execute(f'ALTER SESSION SET CURRENT_SCHEMA = "{user}"')
+
+
+def write_trigger(conn, rumpf: str) -> dict:
+    """Schreibt den Trigger mit dem Rumpf ``rumpf`` (ab DECLARE) nach Suite8.
+
+    Ablauf: Der Rumpf wird zuerst unter dem Namen PRUEF_NAME als
+    ausgeschalteter Trigger uebersetzt - ein ausgeschalteter Trigger laeuft
+    nie, ein Fehler darin stoert Suite8 also nicht. Erst wenn das fehlerfrei
+    ist, wird der echte Trigger ersetzt; aktiv/inaktiv bleibt, wie es war.
+    Ist der echte Trigger danach wider Erwarten fehlerhaft, wird der alte
+    wiederhergestellt.
+
+    Liefert read_state() plus "vorher" (Anlege-Befehl des alten Triggers oder
+    None). Wirft TriggerSchaltFehler (mit .grant_sql, wenn ein Recht fehlt)."""
+    rumpf = (rumpf or "").strip().rstrip("/").rstrip()
+    if not rumpf.upper().startswith("DECLARE") or not rumpf.upper().endswith("END;"):
+        raise TriggerSchaltFehler("Trigger-Rumpf unvollstaendig")
+    st = read_state(conn)
+    if st["state"] not in ("aktiv", "inaktiv", "fehlt"):
+        raise TriggerSchaltFehler("Triggerzustand nicht pruefbar" + (f": {st['error']}" if st["error"] else ""))
+    cur = conn.cursor()
+    user = st["user"] or ""
+    tab_owner = _wmai_owner(cur, user) or ""
+    owner = st["owner"] or tab_owner
+    for name in (user, tab_owner, owner):
+        if not _IDENT.match(name):
+            raise TriggerSchaltFehler(f"Besitzer von Tabelle oder Trigger nicht ermittelbar: {name!r}")
+    war_inaktiv = st["state"] == "inaktiv"
+    alt = _alte_ddl(cur, owner) if st["state"] != "fehlt" else None
+    if st["state"] != "fehlt" and not alt:
+        raise TriggerSchaltFehler("Der vorhandene Trigger ist nicht lesbar und kann deshalb nicht gesichert werden")
+
+    def _fehler(e: Exception) -> TriggerSchaltFehler:
+        f = TriggerSchaltFehler(str(e)[:500])
+        if "ORA-01031" in str(e):
+            f.grant_sql = f"GRANT CREATE {'ANY ' if owner != user else ''}TRIGGER TO {user};"
+        return f
+
+    # 1) Probe: ausgeschaltet uebersetzen
+    try:
+        cur.execute(_ddl(owner, tab_owner, PRUEF_NAME, rumpf, True))
+        ok = _uebersetzt(cur, owner, PRUEF_NAME)
+        text = "" if ok else _fehlertext(cur, owner, PRUEF_NAME)
+    except Exception as e:
+        raise _fehler(e) from e
+    finally:
+        try:
+            cur.execute(f'DROP TRIGGER "{owner}"."{PRUEF_NAME}"')
+        except Exception:
+            pass
+    if ok is None:
+        raise TriggerSchaltFehler("Ob der Trigger fehlerfrei übersetzt wird, ist für diesen "
+                                  "Datenbankbenutzer nicht prüfbar - nichts geändert")
+    if not ok:
+        raise TriggerSchaltFehler("Der Trigger lässt sich in dieser Datenbank nicht übersetzen - "
+                                  "nichts geändert" + (f" ({text})" if text else ""))
+
+    # 2) Echten Trigger ersetzen
+    try:
+        cur.execute(_ddl(owner, tab_owner, TRIGGER_NAME, rumpf, war_inaktiv))
+    except Exception as e:
+        raise _fehler(e) from e
+    if not _uebersetzt(cur, owner, TRIGGER_NAME):
+        text = _fehlertext(cur, owner, TRIGGER_NAME)
+        try:
+            _zuruecksetzen(cur, owner, user, alt, war_inaktiv)
+        except Exception as e:
+            logger.error("Trigger nicht zurueckgesetzt: %s", e)
+            raise TriggerSchaltFehler("Der neue Trigger ist fehlerhaft und der alte konnte nicht "
+                                      f"wiederhergestellt werden: {str(e)[:300]}") from e
+        raise TriggerSchaltFehler("Der neue Trigger war fehlerhaft, der alte Stand wurde "
+                                  "wiederhergestellt" + (f" ({text})" if text else ""))
+    out = read_state(conn)
+    out["vorher"] = alt
+    return out

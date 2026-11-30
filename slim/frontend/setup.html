@@ -122,7 +122,7 @@ const STEPS = [
   {id: "standard", title: "Stammdaten"},
   {id: "udef",     title: "UDEF-Keys"},
   {id: "pattern",  title: "Pattern"},
-  {id: "trigger",  title: "Trigger-SQL"},
+  {id: "trigger",  title: "Trigger"},
   {id: "hotel",    title: "Hotel"},
   {id: "finish",   title: "Fertig"},
 ];
@@ -204,7 +204,7 @@ function renderWelcome() {
       <li>Die Hotel-Stammdaten in Suite8 überprüfen</li>
       <li>Drei XRechnung-spezifische Werte in Suite8 anlegen</li>
       <li>Das Rechnungsnummer-Erkennungs-Muster eingeben und live testen</li>
-      <li>Ein SQL-Skript für Ihren Datenbank-Administrator erhalten</li>
+      <li>Festlegen, welche Rechnungsmails eine XRechnung bekommen, und den Trigger in Suite8 anlegen lassen</li>
       <li>Die Hotel-Stammdaten der App eingeben</li>
       <li>Den Service starten</li>
     </ol>
@@ -591,40 +591,149 @@ async function savePattern() {
   }
 }
 
-// ──────── 6. Trigger-SQL ────────
+// ──────── 6. Trigger ────────
 async function renderTrigger() {
-  $("#card").innerHTML = `<h2>SQL für Datenbank-Administrator</h2><p><span class="spinner"></span> Erstelle SQL...</p>`;
-  try {
-    const r = await api("GET", "/api/setup/trigger-sql");
-    state.trigger_sql = r.sql;
-    $("#card").innerHTML = `
-      <h2>SQL für Datenbank-Administrator</h2>
-      <p class="sub">Damit Suite8 die Mails zurueckhält, bis die XRechnung
-      angehängt ist, muss ein Trigger in der Datenbank aktiv sein.</p>
-
-      <div class="alert warn">
-        Bitte das folgende SQL <strong>einmalig</strong> an Ihren Suite8-Administrator
-        weitergeben. Er fuehrt es als <code>V8LIVE</code>-User oder DBA aus.
-      </div>
-
-      <div>
-        <button class="secondary copybtn" onclick="copyTriggerSql(this)">In Zwischenablage kopieren</button>
-        <strong style="font-size:13px;color:var(--muted)">Trigger-SQL</strong>
-      </div>
-      <pre class="sql" id="trigger_sql_box">${esc(state.trigger_sql)}</pre>
-
-      <p style="font-size:13px;color:var(--muted)">Sobald der DBA das SQL ausgefuehrt hat,
-      koennen Sie hier weitermachen. Der Trigger muss
-      <strong>nicht</strong> jetzt sofort aktiv sein — die App laeuft auch ohne, sie verarbeitet
-      dann nur erst dann etwas, wenn der Trigger steht.</p>
-
-      <div class="actions">
-        <button class="secondary" onclick="prevStep()">&larr; Zurueck</button>
-        <button class="primary" onclick="nextStep()">Verstanden, weiter &rarr;</button>
-      </div>`;
-  } catch (e) {
+  $("#card").innerHTML = `<h2>Trigger in Suite8</h2><p><span class="spinner"></span> Liest Karteitypen aus Suite8 …</p>`;
+  let o;
+  try { o = await api("GET", "/api/setup/trigger-optionen"); }
+  catch (e) {
     $("#card").innerHTML = `<div class="alert err">${esc(e.message)}</div>
-      <div class="actions"><button class="secondary" onclick="prevStep()">&larr; Zurueck</button></div>`;
+      <div class="actions"><button class="secondary" onclick="prevStep()">&larr; Zurück</button></div>`;
+    return;
+  }
+  const ja = (v) => v ? " checked" : "";
+  const typen = o.typen.length
+    ? o.typen.map(t => `<label class="trg-opt"><input type="checkbox" class="trg_typ" value="${esc(t.typ)}"${ja(o.karteitypen.includes(t.typ))}>
+        <span><b>${esc(t.name)}</b>${t.bezeichnung && t.bezeichnung !== t.name ? ` <span class="trg-muted">(in Suite8: ${esc(t.bezeichnung)})</span>` : ""}</span></label>`).join("")
+    : `<div class="alert warn">Die Karteitypen sind nicht lesbar${o.fehler ? ": " + esc(o.fehler) : ""}. Ohne Auswahl bekommen alle Empfänger eine XRechnung.</div>`;
+  $("#card").innerHTML = `
+    <style>
+      .trg-box { border: 1px solid var(--border); border-radius: 6px; padding: 14px 16px; margin: 14px 0; }
+      .trg-box h3 { margin: 0 0 6px; font-size: 16px; }
+      .trg-opt { display: flex; gap: 8px; align-items: flex-start; margin: 6px 0; font-weight: normal; }
+      .trg-opt input { width: auto; margin-top: 3px; }
+      .trg-bsp { background: #f4f6f8; border-left: 3px solid var(--accent); padding: 8px 12px; margin: 8px 0; font-size: 13px; }
+      .trg-emp { display: inline-block; font-size: 12px; font-weight: 600; padding: 1px 8px; border-radius: 10px; background: #e7f3ea; color: var(--accent); }
+      .trg-muted { color: var(--muted); font-size: 13px; }
+    </style>
+    <h2>Trigger in Suite8</h2>
+    <p class="sub">Der Assistent legt den Trigger selbst an. Sie müssen nichts kopieren und nichts in der Datenbank ausführen.</p>
+
+    <div class="trg-box">
+      <h3>Was ist ein Trigger?</h3>
+      <p>Ein Trigger ist eine kleine Regel, die in der Suite8-Datenbank hinterlegt wird. Sie läuft von selbst,
+      sobald etwas Bestimmtes passiert – hier: sobald Suite8 eine Rechnungsmail zum Versand ablegt.</p>
+      <p>Der Trigger <b>hält diese Mail kurz an</b>, wie ein Brief, der im Postausgang liegen bleibt.
+      Slim erzeugt in dieser Zeit die XRechnung, hängt sie an die Mail und gibt die Mail wieder frei.
+      Erst dann verschickt Suite8 sie. Ohne Trigger gingen alle Rechnungsmails sofort hinaus, ohne XRechnung.</p>
+      <div class="trg-bsp"><b>Beispiel:</b> Die Rezeption verschickt um 10:02 Uhr die Rechnung 4711 an die Muster GmbH.
+      Der Trigger hält die Mail an. Slim erzeugt die XRechnung, hängt sie an und gibt die Mail frei – meist innerhalb
+      einer Minute. Die Muster GmbH bekommt eine Mail mit PDF <b>und</b> XRechnung.</div>
+      <p class="trg-muted">Mit den folgenden vier Fragen legen Sie fest, welche Mails der Trigger anhält. Alles lässt sich
+      später unter Konfiguration → XRechnung ändern; Slim schreibt den Trigger dann neu.</p>
+    </div>
+
+    <div class="trg-box">
+      <h3>1. Wer bekommt eine XRechnung?</h3>
+      <p>Jeder Rechnungsempfänger ist in Suite8 eine Kartei mit einem Typ. Kreuzen Sie die Typen an, die eine XRechnung
+      bekommen sollen. Alle anderen bekommen die Rechnung wie bisher nur als PDF. Nichts angekreuzt = alle bekommen
+      eine XRechnung.</p>
+      ${typen}
+      <div class="trg-bsp"><b>Beispiel:</b> Angekreuzt sind Firma, Reisebüro/Agentur und Reservierungsstelle.
+      Die Rechnung an die <b>Muster GmbH</b> (Firma) geht mit XRechnung hinaus. Die Rechnung an
+      <b>Familie Müller</b> (Individuell) geht nur mit PDF hinaus.</div>
+      <p><span class="trg-emp">Empfehlung</span> Firma, Reisebüro/Agentur und Reservierungsstelle ankreuzen.
+      Die Pflicht zur E-Rechnung gilt zwischen Unternehmen, nicht gegenüber Privatgästen.</p>
+      <p class="trg-muted">Ausnahme: Hat ein Empfänger in Suite8 die Mitgliedschaft „DXR“ (Leitweg-ID bzw. Käuferreferenz)
+      oder die Nur-XML-Mitgliedschaft, bekommt er immer eine XRechnung, egal welchen Typ seine Kartei hat.</p>
+    </div>
+
+    <div class="trg-box">
+      <h3>2. Sollen die übrigen Mails gar nicht erst angehalten werden?</h3>
+      <label class="trg-opt"><input type="checkbox" id="trg_pruefen"${ja(o.karteitypen_pruefen)}>
+        <span><b>Ja, Mails an nicht angekreuzte Karteitypen sofort verschicken</b> (Karteityp schon im Trigger prüfen)</span></label>
+      <div class="trg-bsp"><b>Beispiel mit „Ja“:</b> Die Mail an Familie Müller geht sofort hinaus – auch dann, wenn der
+      Dienst Slim gerade nicht läuft. In der Übersicht von Slim erscheint sie nicht.<br>
+      <b>Beispiel mit „Nein“:</b> Auch die Mail an Familie Müller wird angehalten. Slim sieht nach, stellt „Individuell“
+      fest und gibt sie nach kurzer Zeit frei. Das steht dann im Protokoll von Slim.</div>
+      <p><span class="trg-emp">Empfehlung</span> Ja, sobald bei Frage 1 Typen angekreuzt sind. Gäste warten dann nie auf Slim.</p>
+      <p class="trg-muted">Im Zweifel hält der Trigger an: Findet er die Rechnung zur Mail nicht, oder ist eine Firma als
+      abweichender Rechnungsempfänger eingetragen, bleibt die Mail angehalten und Slim entscheidet.</p>
+    </div>
+
+    <div class="trg-box">
+      <h3>3. Rechnungen ohne Steuerbetrag</h3>
+      <label class="trg-opt"><input type="checkbox" id="trg_steuer"${ja(o.ohne_steuer)}>
+        <span><b>Rechnungen ohne Steuerbetrag nicht anhalten</b> (sie gehen dann nur mit PDF hinaus)</span></label>
+      <div class="trg-bsp"><b>Beispiel:</b> Eine Rechnung enthält nur steuerfreie Posten, oder eine Buchung wurde vollständig
+      storniert (19,00 € Steuer und −19,00 € Steuer ergeben zusammen 0,00 €). Mit Haken geht diese Rechnung ohne XRechnung
+      hinaus – auch an eine Behörde mit Leitweg-ID.</div>
+      <p><span class="trg-emp">Empfehlung</span> Kein Haken. Slim erzeugt auch für solche Rechnungen eine gültige XRechnung.</p>
+    </div>
+
+    <div class="trg-box">
+      <h3>4. Rechnungen mit Umsatz ohne Steuerbuchung</h3>
+      <label class="trg-opt"><input type="checkbox" id="trg_umsatz"${ja(o.umsatz_ohne_steuer)}>
+        <span><b>Rechnungen mit Umsatz ohne Steuerbuchung nicht anhalten</b> (sie gehen dann nur mit PDF hinaus)</span></label>
+      <div class="trg-bsp"><b>Beispiel:</b> Der Artikel „Parkplatz 10,00 €“ wurde in Suite8 ohne Steuersatz angelegt. Auf der
+      Rechnung steht der Umsatz, aber keine Mehrwertsteuer dazu. Das ist fast immer ein Fehler in den Stammdaten.<br>
+      <b>Ohne Haken:</b> Slim hält die Rechnung an und zeigt den Fehler in der Übersicht, damit er behoben werden kann.<br>
+      <b>Mit Haken:</b> Die Rechnung geht unbemerkt ohne XRechnung an den Empfänger.</div>
+      <p><span class="trg-emp">Empfehlung</span> Kein Haken.</p>
+    </div>
+
+    <div id="trg_result"></div>
+    <div class="actions">
+      <button class="secondary" onclick="prevStep()">&larr; Zurück</button>
+      <button class="primary" id="trg_btn" onclick="schreibeTrigger(false)">Speichern und Trigger in Suite8 anlegen</button>
+    </div>`;
+}
+
+async function schreibeTrigger(ueberschreiben) {
+  const btn = $("#trg_btn"), out = $("#trg_result");
+  btn.disabled = true; btn.innerHTML = '<span class="spinner"></span>';
+  let r;
+  try {
+    r = await api("POST", "/api/setup/trigger", {
+      karteitypen: [...document.querySelectorAll(".trg_typ:checked")].map(i => i.value),
+      karteitypen_pruefen: $("#trg_pruefen").checked,
+      ohne_steuer: $("#trg_steuer").checked,
+      umsatz_ohne_steuer: $("#trg_umsatz").checked,
+      ueberschreiben: ueberschreiben,
+    });
+  } catch (e) {
+    out.innerHTML = `<div class="alert err">${esc(e.message)}</div>`;
+    btn.disabled = false; btn.textContent = "Speichern und Trigger in Suite8 anlegen";
+    return;
+  }
+  state.trigger_sql = r.sql || "";
+  btn.disabled = false;
+  if (r.status === "geschrieben" || r.status === "unveraendert") {
+    out.innerHTML = `<div class="alert ok"><b>Erledigt.</b> ${esc(r.meldung)}</div>`;
+    btn.textContent = "Weiter →"; btn.onclick = nextStep;
+    return;
+  }
+  // Nicht geschrieben: Grund nennen, Befehl fuer den Datenbank-Administrator anbieten.
+  const dba = `
+    <p>Ihre Auswahl ist gespeichert. Den Trigger kann auch Ihr Datenbank-Administrator anlegen: Geben Sie ihm den
+    folgenden Befehl, er führt ihn einmal als <code>V8LIVE</code> oder DBA aus. Sie können hier trotzdem weitermachen –
+    Slim verarbeitet Rechnungsmails, sobald der Trigger steht.</p>
+    <div><button class="secondary copybtn" onclick="copyTriggerSql(this)">In Zwischenablage kopieren</button>
+      <strong style="font-size:13px;color:var(--muted)">Befehl für den Datenbank-Administrator</strong></div>
+    <pre class="sql" id="trigger_sql_box">${esc(state.trigger_sql)}</pre>`;
+  if (r.status === "angepasst") {
+    out.innerHTML = `<div class="alert warn"><b>In Suite8 gibt es schon einen Trigger, der von Hand angepasst wurde.</b>
+      Er wurde nicht verändert. Sie können ihn durch den Trigger aus Ihrer Auswahl ersetzen; der alte wird vorher gesichert.
+      <div style="margin-top:8px"><button class="secondary" onclick="if (confirm('Den vorhandenen, von Hand angepassten Trigger ersetzen? Der alte Trigger wird gesichert.')) schreibeTrigger(true)">Vorhandenen Trigger ersetzen</button></div></div>`;
+  } else {
+    out.innerHTML = `<div class="alert err"><b>Der Trigger wurde nicht angelegt.</b> ${esc(r.meldung)}
+      ${r.grant_sql ? `<br>Dem Datenbankbenutzer fehlt ein Recht. Der Datenbank-Administrator kann es so vergeben: <code>${esc(r.grant_sql)}</code> – danach hier erneut auf „Speichern und Trigger in Suite8 anlegen“ klicken.` : ""}</div>${dba}`;
+  }
+  btn.textContent = "Erneut versuchen"; btn.onclick = () => schreibeTrigger(false);
+  if (!$("#trg_weiter")) {
+    const w = document.createElement("button");
+    w.id = "trg_weiter"; w.className = "secondary"; w.textContent = "Ohne Trigger weiter →"; w.onclick = nextStep;
+    btn.insertAdjacentElement("afterend", w);
   }
 }
 function copyTriggerSql(btn) {
