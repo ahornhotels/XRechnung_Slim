@@ -14,7 +14,8 @@ XCCA_INTERNALCATEGORY: 1 Firma, 2 Reisebuero/Agentur, 3 Reservierungsstelle,
 Reservierungsstelle haben dort alle den Wert 1. Die XCCA_ID taugt auch nicht,
 sie kann je Haus abweichen.
 
-Der Suite8-Trigger sperrt weiterhin JEDE Rechnungsmail; entschieden wird hier,
+Der Suite8-Trigger sperrt im Standard JEDE Rechnungsmail (Ausnahme: Einstellung
+trigger_individual_durchlassen, siehe slim/api_slim/trigger_sql.py); entschieden wird hier,
 nachdem die Rechnung gelesen ist. Was ausgefiltert wird, gibt der Poller
 sofort frei (Suite8 verschickt nur das PDF) und schreibt es ins Protokoll -
 anders als ein Filter im Trigger bleibt jede Entscheidung nachvollziehbar.

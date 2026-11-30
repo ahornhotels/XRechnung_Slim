@@ -173,15 +173,16 @@ def test_warnung_nennt_nur_die_tatsache_ohne_deutung():
 # ───────────────────────── Muster geaendert, Trigger nicht neu ausgefuehrt ─────────────────────────
 
 NEU = r"Invoice\s+(?P<zinv_number>\d+)"
+OHNE = {"individual": False, "nur_xml": None}      # Trigger ohne Filter fuer Individualgaeste
 
 
 def test_muster_im_trigger_liest_die_muster_aus_dem_standard_trigger():
     assert ts.muster_im_trigger("INSERT OR UPDATE", _standard()) == \
-        {"dateiname": None, "betreff": r"Rechnung\s+Nr\.?\s*(\d+)"}
+        {"dateiname": None, "betreff": r"Rechnung\s+Nr\.?\s*(\d+)", **OHNE}
     assert ts.muster_im_trigger("INSERT OR UPDATE", _standard(r"Folio_(?P<zinv_id>\d+)\.pdf$", SUB)) == \
-        {"dateiname": r"Folio_(\d+)\.pdf$", "betreff": r"Rechnung\s+Nr\.?\s*(\d+)"}
+        {"dateiname": r"Folio_(\d+)\.pdf$", "betreff": r"Rechnung\s+Nr\.?\s*(\d+)", **OHNE}
     assert ts.muster_im_trigger("INSERT OR UPDATE", _standard("", "")) == \
-        {"dateiname": r"Folio.*\.pdf$", "betreff": None}
+        {"dateiname": r"Folio.*\.pdf$", "betreff": None, **OHNE}
     assert ts.muster_im_trigger("INSERT OR UPDATE", _standard("", "It's (?P<zinv_number>\\d+)"))["betreff"] == "It's (\\d+)"
 
 

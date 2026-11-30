@@ -42,8 +42,75 @@ def _python_to_oracle_regex(pattern: str) -> str:
     return converted.replace("(?:", "(")
 
 
-def build_block_trigger_sql(fn_pat: str, sub_pat: str) -> str:
+def gruppen_nr(pattern: str, namen=("zinv_id", "zinv_number")):
+    """(Name, Nummer) der benannten Gruppe im Muster, so wie Oracle sie nach
+    der Umwandlung zaehlt - dort ist auch jedes ``(?:...)`` eine zaehlende
+    Gruppe. None, wenn es keine solche Gruppe gibt, das Muster etwas enthaelt,
+    das Oracle nicht kennt (``(?=``, ``(?i)`` ...), oder die Nummer ueber 9
+    liegt (mehr kann REGEXP_SUBSTR nicht)."""
+    nr, i, n, in_klasse = 0, 0, len(pattern or ""), False
+    while i < n:
+        c = pattern[i]
+        if c == "\\":
+            i += 2
+            continue
+        if in_klasse:
+            in_klasse = c != "]"
+        elif c == "[":
+            in_klasse = True
+        elif c == "(":
+            m = re.match(r"\(\?P<(\w+)>", pattern[i:])
+            if not m and pattern[i + 1:i + 2] == "?" and pattern[i + 1:i + 3] != "?:":
+                return None
+            nr += 1
+            if nr > 9:
+                return None
+            if m and m.group(1) in namen:
+                return m.group(1), nr
+        i += 1
+    return None
+
+
+def _rechnung_ausdruck(fn_pat: str, sub_pat: str):
+    """SQL-Ausdruck fuer die ZINV_ID der Rechnung, gelesen aus Dateiname bzw.
+    Betreff der Mail. None, wenn kein Muster die Rechnung benennt."""
+    teile = []
+    for spalte, pat in ((":NEW.WMAI_ATTACHMENT_FILE_NAME", fn_pat), (":NEW.WMAI_SUBJECT", sub_pat)):
+        g = gruppen_nr(pat)
+        if not g:
+            continue
+        safe = _python_to_oracle_regex(pat).replace("'", "''")
+        wert = f"REGEXP_SUBSTR({spalte}, '{safe}', 1, 1, 'i', {g[1]})"
+        # Rechnungsnummern koennen doppelt vorkommen: wie Slim die juengste nehmen.
+        teile.append(f"TO_NUMBER({wert})" if g[0] == "zinv_id"
+                     else f"(SELECT MAX(ZINV_ID) FROM ZINV WHERE ZINV_NUMBER = {wert})")
+    if not teile:
+        return None
+    return teile[0] if len(teile) == 1 else f"NVL({teile[0]}, {teile[1]})"
+
+
+def optionen(hotel: dict) -> dict:
+    """Die Einstellungen, die ausser den Mustern im Trigger stehen."""
+    hotel = hotel or {}
+    code = hotel.get("xml_only_membership", "PDF")
+    return {"individual": hotel.get("trigger_individual_durchlassen") is True,
+            "nur_xml": code.strip() if isinstance(code, str) else ""}
+
+
+def _mit_filter(fn_pat: str, sub_pat: str, individual: bool) -> bool:
+    return bool(individual) and _rechnung_ausdruck(fn_pat, sub_pat) is not None
+
+
+def build_block_trigger_sql(fn_pat: str, sub_pat: str, individual: bool = False, nur_xml: str = "") -> str:
     """Baut das vollstaendige BLOCKSEND-Trigger-SQL inkl. Idempotenz-Guard.
+
+    ``individual``: Rechnungsmails an Individualgaeste nicht sperren. Dann
+    liest der Trigger die Karteien der Rechnung (ZINV_XCMS_ID und der
+    abweichende Rechnungsempfaenger des Fensters). Nicht gesperrt wird nur,
+    wenn alle XCMS_TYPE = 2 haben und keine die DXR- oder die
+    Nur-XML-Mitgliedschaft (``nur_xml``) hat. Rechnung nicht gefunden oder
+    Fehler in der Abfrage = sperren wie bisher. Ohne Muster, das die Rechnung
+    benennt, bleibt es beim Trigger ohne Filter.
 
     Gemeinsamer Generator fuer beide Endpunkte (Post-Setup ``trigger_sql.py``
     und Wizard ``setup_api.py``), damit das ausgespielte SQL identisch ist und
@@ -90,7 +157,7 @@ def build_block_trigger_sql(fn_pat: str, sub_pat: str) -> str:
             "     AND REGEXP_LIKE(:NEW.WMAI_ATTACHMENT_FILE_NAME, 'Folio.*\\.pdf$', 'i')"
         )
 
-    return f"""\
+    kopf = f"""\
 -- Suite8 XRechnung Slim - WMAI BLOCKSEND-Trigger
 -- Bitte als V8LIVE oder Suite8-DBA EINMALIG ausfuehren.
 -- Pattern aus aktueller hotel.json (Python-Named-Groups
@@ -99,6 +166,73 @@ def build_block_trigger_sql(fn_pat: str, sub_pat: str) -> str:
 --   subject  (Python): {sub_pat or '<leer>'}
 --   filename (Oracle): {fn_pat_ora or '<leer>'}
 --   subject  (Oracle): {sub_pat_ora or '<leer>'}
+"""
+    rechnung = _rechnung_ausdruck(fn_pat, sub_pat) if individual else None
+    if individual and rechnung is None:
+        kopf += ("-- Individualgaeste nicht anhalten: eingeschaltet, aber kein Muster benennt die\n"
+                 "-- Rechnung - der Trigger sperrt deshalb jede Rechnungsmail.\n")
+    if rechnung is not None:
+        codes = ["DXR"]
+        code = (nur_xml or "").strip().upper()
+        if code and code not in codes:
+            codes.append(code)
+        liste = ", ".join("'" + c.replace("'", "''") + "'" for c in codes)
+        return kopf + f"""\
+-- Individualgaeste nicht anhalten: eingeschaltet. Mails zu Rechnungen, deren
+-- Karteien alle Individualgaeste sind (XCMS_TYPE = 2) und keine der
+-- Mitgliedschaften {liste} haben, werden nicht gesperrt.
+CREATE OR REPLACE TRIGGER WMAI_XRECHNUNG_BLOCK
+BEFORE INSERT OR UPDATE OF WMAI_NO_OF_ATTEMPTS, WMAI_SENT
+ON WMAI
+FOR EACH ROW
+DECLARE
+  v_has_xml NUMBER := 0;
+  v_kartei  NUMBER := 0;
+  v_halten  NUMBER := 0;
+BEGIN
+  -- Robust gegen NULL: wenn WMAI_SENT NICHT explizit auf 1 steht,
+  -- nehmen wir die Mail in den Block-Check. Das verhindert das stille
+  -- Aussetzen, wenn Suite8 die Spalte beim INSERT mit NULL anlegt.
+  IF NVL(:NEW.WMAI_SENT, 0) = 0 THEN
+    IF {check} THEN
+      -- Idempotenz-Guard: nicht erneut blocken, wenn bereits ein
+      -- XRechnung-XML an der Mail haengt (schuetzt gegen Re-Block,
+      -- falls der Mailspooler NO_OF_ATTEMPTS erhoeht waehrend SENT=0).
+      SELECT COUNT(*) INTO v_has_xml
+        FROM WMAA
+       WHERE WMAA_WMAI_ID = :NEW.WMAI_ID
+         AND LOWER(WMAA_FILENAME) LIKE '%.xml';
+      IF v_has_xml = 0 THEN
+        -- Karteien der Rechnung: v_kartei = gefunden, v_halten = davon
+        -- keine Individualgaeste oder mit Mitgliedschaft. Rechnung nicht
+        -- gefunden oder Fehler in der Abfrage: sperren, Slim entscheidet.
+        BEGIN
+          SELECT COUNT(*),
+                 NVL(SUM(CASE WHEN NVL(x.XCMS_TYPE, 0) <> 2 OR EXISTS (
+                           SELECT 1 FROM XMNR m, XMTY t
+                            WHERE t.XMTY_ID = m.XMNR_XMTY_ID
+                              AND m.XMNR_XCMS_ID = x.XCMS_ID
+                              AND UPPER(t.XMTY_SHORTDESC) IN ({liste}))
+                          THEN 1 ELSE 0 END), 0)
+            INTO v_kartei, v_halten
+            FROM ZINV i, ZWIN w, XCMS x
+           WHERE i.ZINV_ID = {rechnung}
+             AND w.ZWIN_ID(+) = i.ZINV_ZWIN_ID
+             AND x.XCMS_ID IN (i.ZINV_XCMS_ID, w.ZWIN_INVOICE_TO_XCMS_ID);
+        EXCEPTION
+          WHEN OTHERS THEN
+            v_kartei := 0;
+        END;
+        IF v_kartei = 0 OR v_halten > 0 THEN
+          :NEW.WMAI_BLOCKSEND := 1;
+        END IF;
+      END IF;
+    END IF;
+  END IF;
+END;
+/"""
+
+    return kopf + f"""\
 CREATE OR REPLACE TRIGGER WMAI_XRECHNUNG_BLOCK
 BEFORE INSERT OR UPDATE OF WMAI_NO_OF_ATTEMPTS, WMAI_SENT
 ON WMAI
@@ -165,19 +299,30 @@ def _norm(sql: str) -> tuple[str, tuple]:
     return re.sub(r"\s+", "", code).lower().rstrip("/"), tuple(texte)
 
 
-def _standard_rumpf(fn_pat: str, sub_pat: str) -> str:
-    sql = build_block_trigger_sql(fn_pat, sub_pat)
+def _standard_rumpf(fn_pat: str, sub_pat: str, individual: bool = False, nur_xml: str = "") -> str:
+    sql = build_block_trigger_sql(fn_pat, sub_pat, individual, nur_xml)
     return sql[sql.index("DECLARE"):]
+
+
+def _tabellen(code: str) -> list:
+    out = []
+    for m in re.finditer(r"\bfrom\s+(.+?)(?=\bwhere\b|\bgroup\b|\border\b|;|\)|$)", code, re.S | re.I):
+        for teil in m.group(1).split(","):
+            name = (teil.split() or [""])[0].upper()
+            if re.fullmatch(r"[A-Z][A-Z0-9_$#.]*", name) and name != "DUAL" and name not in out:
+                out.append(name)
+    return out
 
 
 _PRUEFUNG_IM_STANDARD = re.compile(
     r"IF NVL\(:NEW\.WMAI_SENT, 0\) = 0 THEN\s+IF (.*?) THEN\s+-- Idempotenz", re.S)
 
 
-def trigger_abweichungen(event: str, body: str, fn_pat: str, sub_pat: str) -> list:
+def trigger_abweichungen(event: str, body: str, fn_pat: str, sub_pat: str,
+                         individual: bool = False, nur_xml: str = "") -> list:
     """Was am Trigger in Suite8 nicht zum Standard passt, als Klartext-Liste.
-    Leer = entspricht dem Standard zu den eingestellten Mustern."""
-    standard = _standard_rumpf(fn_pat, sub_pat)
+    Leer = entspricht dem Standard zu den eingestellten Mustern und Optionen."""
+    standard = _standard_rumpf(fn_pat, sub_pat, individual, nur_xml)
     if _norm(body) == _norm(standard) and set((event or "").upper().split()) - {"OR"} == {"INSERT", "UPDATE"}:
         return []
     out = []
@@ -187,12 +332,10 @@ def trigger_abweichungen(event: str, body: str, fn_pat: str, sub_pat: str) -> li
                    "(Anlegen der Mail und Änderung von Versuchszähler oder Gesendet-Kennzeichen).")
 
     code, _ = _zerlegen(body or "")
-    tabellen = []
-    for m in re.finditer(r"\bfrom\s+(.+?)(?=\bwhere\b|\bgroup\b|\border\b|;|\)|$)", code, re.S | re.I):
-        for teil in m.group(1).split(","):
-            name = (teil.split() or [""])[0].upper()
-            if re.fullmatch(r"[A-Z][A-Z0-9_$#.]*", name) and name not in ("WMAA", "DUAL") and name not in tabellen:
-                tabellen.append(name)
+    # Massstab ist der Trigger ohne Filter: Er liest nur WMAA.
+    tabellen = [t for t in _tabellen(code) if t != "WMAA"]
+    if _norm(body)[0] == _norm(standard)[0] or _ohne_gruppennr(_norm(body)[0]) in _fassungen():
+        tabellen = []                # Standard-Fassung von Slim, nur andere Muster/Optionen
     if tabellen:
         out.append("Der Trigger liest zusätzlich aus " + ", ".join(tabellen) + ". Der Standard prüft nur, "
                    "ob schon eine XML an der Mail hängt (WMAA). Der Trigger filtert also selbst, "
@@ -214,28 +357,63 @@ def trigger_abweichungen(event: str, body: str, fn_pat: str, sub_pat: str) -> li
     return out
 
 
-_FN, _SUB = "@@DATEINAME@@", "@@BETREFF@@"
+_FN, _SUB, _NX = "@@DATEINAME@@", "@@BETREFF@@", "@@NURXML@@"
+_FN_ID, _FN_NR = _FN + "(?P<zinv_id>x)", _FN + "(?P<zinv_number>x)"
+_SUB_NR = _SUB + "(?P<zinv_number>x)"
+
+
+def _ohne_gruppennr(code: str) -> str:
+    """Die Nummer der Gruppe in REGEXP_SUBSTR(..., 1, 1, 'i', n) haengt vom
+    Muster ab und zaehlt beim Vergleich der Fassungen nicht."""
+    return re.sub(r"(regexp_substr\([^()]*'\?',1,1,'\?',)\d\)", r"\1n)", code)
+
+
+def _varianten():
+    """Alle Fassungen des Standard-Triggers: (fn, sub, individual, nur_xml)."""
+    for fn, sub in ((_FN, ""), ("", _SUB), (_FN, _SUB), ("", "")):
+        yield fn, sub, False, ""
+    for fn, sub in ((_FN_ID, ""), (_FN_NR, ""), ("", _SUB_NR), (_FN_ID, _SUB_NR), (_FN_NR, _SUB_NR),
+                    (_FN_ID, _SUB), (_FN_NR, _SUB), (_FN, _SUB_NR)):
+        for nx in (_NX, ""):
+            yield fn, sub, True, nx
+
+
+_FASSUNGEN = None
+
+
+def _fassungen() -> set:
+    global _FASSUNGEN
+    if _FASSUNGEN is None:
+        _FASSUNGEN = {_ohne_gruppennr(_norm(_standard_rumpf(*v))[0]) for v in _varianten()}
+    return _FASSUNGEN
 
 
 def muster_im_trigger(event: str, body: str):
     """Ist der Trigger ein Standard-Trigger von Slim - gleich fuer welche
-    Muster -, liefert das die Muster, die in ihm stehen (Oracle-Schreibweise):
-    {"dateiname", "betreff"}, je None wenn nicht enthalten. Sonst None: Der
-    Trigger wurde von Hand veraendert."""
+    Muster und Optionen -, liefert das, was in ihm steht (Oracle-Schreibweise):
+    {"dateiname", "betreff", "individual", "nur_xml"}; Muster und nur_xml je
+    None, wenn nicht enthalten. Sonst None: Der Trigger wurde von Hand
+    veraendert."""
     if set((event or "").upper().split()) - {"OR"} != {"INSERT", "UPDATE"}:
         return None
     ist_code, ist_texte = _norm(body)
-    for fn, sub in ((_FN, ""), ("", _SUB), (_FN, _SUB), ("", "")):
-        soll_code, soll_texte = _norm(_standard_rumpf(fn, sub))
-        if soll_code != ist_code or len(soll_texte) != len(ist_texte):
+    ist_code = _ohne_gruppennr(ist_code)
+    for fn, sub, individual, nx in _varianten():
+        soll_code, soll_texte = _norm(_standard_rumpf(fn, sub, individual, nx))
+        if _ohne_gruppennr(soll_code) != ist_code or len(soll_texte) != len(ist_texte):
             continue
-        gefunden = {"dateiname": None, "betreff": None}
+        gefunden = {"dateiname": None, "betreff": None, "individual": individual, "nur_xml": None}
         passt = True
         for soll, ist in zip(soll_texte, ist_texte):
-            if soll == _FN:
-                gefunden["dateiname"] = ist.replace("''", "'")
-            elif soll == _SUB:
-                gefunden["betreff"] = ist.replace("''", "'")
+            klar = ist.replace("''", "'")
+            if soll.startswith(_FN) or soll.startswith(_SUB):
+                feld = "dateiname" if soll.startswith(_FN) else "betreff"
+                if gefunden[feld] not in (None, klar):      # Pruefung und Abfrage muessen dasselbe Muster haben
+                    passt = False
+                    break
+                gefunden[feld] = klar
+            elif soll == _NX:
+                gefunden["nur_xml"] = klar
             elif soll != ist:
                 passt = False
                 break
@@ -266,15 +444,21 @@ def get_trigger_pruefung() -> dict:
     if not q.get("body"):
         return {"state": q["state"], "angepasst": None, "muster_veraltet": None, "abweichungen": [],
                 "quelltext": None, "error": q.get("error")}
-    ab = trigger_abweichungen(q.get("event") or "", q["body"], fn_pat, sub_pat)
+    opt = optionen(hotel)
+    ab = trigger_abweichungen(q.get("event") or "", q["body"], fn_pat, sub_pat, **opt)
     im_trigger = muster_im_trigger(q.get("event") or "", q["body"]) if ab else None
     out = {"state": q["state"], "angepasst": bool(ab) and im_trigger is None,
            "muster_veraltet": im_trigger is not None, "abweichungen": ab,
            "quelltext": q["body"], "error": None}
     if im_trigger is not None:
-        out["muster_im_trigger"] = im_trigger
+        out["muster_im_trigger"] = {"dateiname": im_trigger["dateiname"], "betreff": im_trigger["betreff"]}
         out["muster_eingestellt"] = {"dateiname": _python_to_oracle_regex(fn_pat) or None,
                                      "betreff": _python_to_oracle_regex(sub_pat) or None}
+        mit = _mit_filter(fn_pat, sub_pat, opt["individual"])
+        out["individual_im_trigger"] = im_trigger["individual"]
+        out["individual_eingestellt"] = mit
+        out["nur_xml_im_trigger"] = im_trigger["nur_xml"]
+        out["nur_xml_eingestellt"] = (opt["nur_xml"].upper() or None) if mit else None
     return out
 
 
@@ -289,7 +473,7 @@ def get_trigger_sql() -> dict:
     fn_pat = hotel.get("suite8_recognize_filename_pattern", "") or ""
     sub_pat = hotel.get("suite8_recognize_subject_pattern", "") or ""
 
-    sql = build_block_trigger_sql(fn_pat, sub_pat)
+    sql = build_block_trigger_sql(fn_pat, sub_pat, **optionen(hotel))
     return {
         "sql": sql,
         "has_filename_pattern": bool(fn_pat),

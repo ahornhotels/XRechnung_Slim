@@ -301,6 +301,37 @@ Warnung oben auf dieser Seite hin.</p>
 """
 
 
+_INFO_TRIGGER_INDIVIDUAL = """
+<h3>Was die Einstellung ändert</h3>
+<p>Ausgeschaltet (Standard) sperrt der Trigger in Suite8 jede Rechnungsmail.
+Slim liest die Rechnung und entscheidet nach „Karteitypen mit XRechnung“ und
+Mindestbetrag; jede Freigabe steht im Protokoll.</p>
+<p>Eingeschaltet prüft schon der Trigger die Kartei. Rechnungsmails an
+Individualgäste werden nicht gesperrt und gehen sofort hinaus, nur mit PDF –
+auch wenn der Dienst Slim nicht läuft.</p>
+<h3>Wann der Trigger weiterhin sperrt</h3>
+<ul>
+<li>Die Rechnungskartei oder der abweichende Rechnungsempfänger des
+Rechnungsfensters ist kein Individualgast (Firma, Reisebüro,
+Reservierungsstelle).</li>
+<li>Eine dieser Karteien hat die DXR-Mitgliedschaft (Leitweg-ID bzw.
+Käuferreferenz) oder die Nur-XML-Mitgliedschaft.</li>
+<li>Der Trigger findet die Rechnung zur Mail nicht oder die Abfrage scheitert.
+Dann entscheidet wie bisher Slim.</li>
+</ul>
+<h3>Was Sie beachten müssen</h3>
+<ul>
+<li>Die Einstellung wirkt erst, wenn der Trigger in Suite8 neu ausgeführt ist
+(Übersicht → Trigger-SQL). Passen Einstellung und Trigger nicht zusammen, weist
+eine Warnung oben auf dieser Seite darauf hin.</li>
+<li>Durchgelassene Mails sieht Slim nicht: kein Eintrag in Übersicht, Archiv
+oder Protokoll. Eine XRechnung lässt sich auf der Seite „Rechnung“
+nachträglich erzeugen.</li>
+<li>Individualgast heißt im Trigger: Kartei mit XCMS_TYPE = 2.</li>
+</ul>
+"""
+
+
 SECTIONS: tuple[Section, ...] = (
     Section("erkennung", "Erkennung und Anhang", (
         Setting("suite8_recognize_subject_pattern", H, "Erkennung im Betreff", "Regulärer Ausdruck, der die Rechnungsnummer aus dem Mail-Betreff liest, mit (?P<zinv_number>...).", check=_regex_with_group, default=r"Rechnung\s+Nr\.?\s*(?P<zinv_number>\d+)"),
@@ -325,6 +356,7 @@ SECTIONS: tuple[Section, ...] = (
     Section("empfaenger", "Wer bekommt eine XRechnung", (
         Setting("xrechnung_karteitypen", H, "Karteitypen mit XRechnung", "Nur Rechnungen an Karteien dieser Typen bekommen eine XRechnung. Alle anderen gibt Slim sofort frei: Suite8 verschickt sie ohne XRechnung, nur mit PDF. Nichts angekreuzt = alle Typen. Ausnahme: Hat der Rechnungsempfänger die DXR-Mitgliedschaft (Leitweg-ID bzw. Käuferreferenz) oder die Nur-XML-Mitgliedschaft, bekommt er immer eine XRechnung.", type="multi", default=[], check=_karteitypen, choices_from=karteitypen_auswahl, info=_INFO_EMPFAENGER),
         Setting("xrechnung_mindestbetrag", H, "Keine XRechnung unter Betrag (brutto)", "Rechnungen mit einem Bruttobetrag unter diesem Wert gehen ohne XRechnung hinaus, nur mit PDF. Genau dieser Betrag bekommt eine XRechnung. Gilt nur für Rechnungen (Art 380), nicht für Gutschriften und nicht für Beträge von 0,00 oder darunter. Leer oder 0 = keine Grenze. Gleiche Ausnahme wie beim Karteityp.", check=_mindestbetrag, default="", info=_INFO_EMPFAENGER),
+        Setting("trigger_individual_durchlassen", H, "Individualgäste nicht anhalten (Trigger)", "Ein: Der Trigger in Suite8 hält Rechnungsmails an Individualgäste gar nicht erst an; Suite8 verschickt sie sofort, nur mit PDF. Slim sieht diese Mails nicht – sie stehen weder in der Übersicht noch im Protokoll. Angehalten wird weiterhin, sobald eine Kartei der Rechnung (Rechnungskartei oder abweichender Rechnungsempfänger des Fensters) kein Individualgast ist oder die DXR- bzw. Nur-XML-Mitgliedschaft hat. Wirkt erst, wenn der Datenbank-Administrator den Trigger neu ausführt (Übersicht → Trigger-SQL); auch nach jeder Änderung dieser Einstellung, der Muster oder der Nur-XML-Mitgliedschaft den Trigger neu ausführen.", type="bool", default=False, info=_INFO_TRIGGER_INDIVIDUAL),
     ), page="xrechnung"),
     Section("bestellnummer", "Bestellnummer (BT-13)", (
         Setting("bt13_feld", H, "Feld für die Bestellnummer (nur für Installer)", "Suite8-Feld der Reservierung (Tabelle YRES oder YRCF), dessen Inhalt als Bestellnummer des Käufers (BT-13) in der XRechnung steht – zum Beispiel die Voucher-Nummer eines Reiseveranstalters. aus = kein BT-13. Einstellung für Installer: Vorher prüfen, ob das Feld nicht schon anders genutzt wird, und es per Screen Painting in die Reservierungsmaske einbinden.", type="select", choices=("",), labels=(("", "aus – kein BT-13"),), choices_from=bt13_feldauswahl, check=_bt13_feld, default=BT13_FELD_STANDARD, info=_INFO_BT13),

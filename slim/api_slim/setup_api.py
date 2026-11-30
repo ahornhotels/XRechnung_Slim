@@ -305,8 +305,8 @@ async def trigger_sql():
 
     # Gemeinsamer Generator (inkl. Idempotenz-Guard + Oracle-Regex-Konvertierung),
     # damit Wizard und Post-Setup-Endpoint exakt identisches SQL liefern.
-    from slim.api_slim.trigger_sql import build_block_trigger_sql
-    sql = build_block_trigger_sql(fn_pat, sub_pat)
+    from slim.api_slim.trigger_sql import build_block_trigger_sql, optionen
+    sql = build_block_trigger_sql(fn_pat, sub_pat, **optionen(hotel))
     return {"sql": sql, "has_filename_pattern": bool(fn_pat),
             "has_subject_pattern": bool(sub_pat)}
 

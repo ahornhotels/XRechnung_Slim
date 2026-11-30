@@ -262,7 +262,20 @@ Protokoll `freigegeben_ohne_xrechnung` mit `regel` und `grund`. Empfänger mit
 DXR- oder Nur-XML-Mitgliedschaft bekommen immer eine XRechnung. Schlüssel in
 `hotel.json`: `xrechnung_karteitypen` (Liste, leer = alle),
 `xrechnung_mindestbetrag` (leer = keine Grenze). Der Filter gehört in diese
-Einstellung, nicht in den Trigger.
+Einstellung, nicht in einen von Hand geänderten Trigger.
+
+**Individualgäste nicht anhalten (Trigger):** Mit `trigger_individual_durchlassen`
+(Standard aus) enthält der Trigger-SQL von Slim zusätzlich eine Prüfung der
+Kartei. Nicht gesperrt wird eine Rechnungsmail nur, wenn alle Karteien der
+Rechnung (`ZINV_XCMS_ID` und `ZWIN_INVOICE_TO_XCMS_ID`) `XCMS_TYPE = 2` haben
+und keine die DXR- oder die Nur-XML-Mitgliedschaft hat. Die Rechnung liest der
+Trigger über die benannte Gruppe des Musters aus Betreff bzw. Dateiname
+(doppelte Rechnungsnummer: höchste `ZINV_ID`). Rechnung nicht gefunden oder
+Fehler in der Abfrage: Die Mail wird gesperrt, Slim entscheidet. Durchgelassene
+Mails sieht Slim nicht, sie stehen nicht im Protokoll. Die Einstellung wirkt
+erst, wenn der Trigger neu ausgeführt ist; `GET /api/trigger-pruefung` meldet
+den Unterschied (`individual_im_trigger`, `individual_eingestellt`,
+`nur_xml_im_trigger`, `nur_xml_eingestellt`).
 
 **Angepasster Trigger:** Slim liest den Trigger `WMAI_XRECHNUNG_BLOCK` aus
 Suite8 (`GET /api/trigger-pruefung`, nur SELECT) und warnt oben auf
