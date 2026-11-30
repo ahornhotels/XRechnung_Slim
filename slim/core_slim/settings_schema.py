@@ -303,6 +303,15 @@ Einstellung „Karteityp schon im Trigger prüfen“ ein.</p>
 
 
 _INFO_TRIGGER = """
+<h3>Was ist ein Trigger?</h3>
+<p>Ein Trigger ist eine kleine Regel, die in der Suite8-Datenbank hinterlegt
+ist. Sie läuft von selbst, sobald Suite8 eine Rechnungsmail zum Versand ablegt,
+und hält diese Mail kurz an – wie ein Brief, der im Postausgang liegen bleibt.
+Slim hängt die XRechnung an und gibt die Mail frei; erst dann verschickt Suite8
+sie.</p>
+<p><b>Beispiel:</b> Die Rezeption verschickt die Rechnung 4711 an die Muster
+GmbH. Der Trigger hält die Mail an, Slim hängt die XRechnung an und gibt die
+Mail frei. Die Muster GmbH bekommt PDF und XRechnung.</p>
 <h3>Was der Trigger tut</h3>
 <p>Der Trigger <b>WMAI_XRECHNUNG_BLOCK</b> in Suite8 hält Rechnungsmails an, bis
 Slim sie bearbeitet hat. Im Standard hält er <b>jede</b> Rechnungsmail an; Slim
@@ -326,6 +335,21 @@ gehen sie ohne XRechnung hinaus, auch an Empfänger mit Leitweg-ID.</td></tr>
 Rechnung an und meldet den Fehler. Eingeschaltet geht sie unbemerkt ohne
 XRechnung hinaus.</td></tr>
 </table>
+<h3>Beispiele</h3>
+<ul>
+<li><b>Karteityp schon im Trigger prüfen:</b> Angekreuzt sind Firma,
+Reisebüro/Agentur und Reservierungsstelle. Eingeschaltet geht die Mail an
+Familie Müller (Individuell) sofort hinaus, auch wenn der Dienst Slim nicht
+läuft. Ausgeschaltet wird auch sie angehalten; Slim gibt sie nach kurzer Zeit
+frei und vermerkt das im Protokoll.</li>
+<li><b>Ohne Steuerbetrag:</b> Eine Rechnung enthält nur steuerfreie Posten, oder
+19,00 € Steuer und −19,00 € Steuer ergeben zusammen 0,00 €. Eingeschaltet geht
+sie ohne XRechnung hinaus, auch an eine Behörde mit Leitweg-ID.</li>
+<li><b>Umsatz ohne Steuerbuchung:</b> Der Artikel „Parkplatz 10,00 €“ wurde ohne
+Steuersatz angelegt. Ausgeschaltet hält Slim die Rechnung an und zeigt den
+Fehler in der Übersicht. Eingeschaltet geht sie unbemerkt ohne XRechnung
+hinaus.</li>
+</ul>
 <h3>Was immer gilt und nicht einstellbar ist</h3>
 <ul>
 <li>Angehalten werden nur Mails, die die Erkennungsmuster (Betreff, Dateiname)

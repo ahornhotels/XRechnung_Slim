@@ -54,8 +54,9 @@ und meldet einen 32-bit-Fund ausdrücklich als unbrauchbar.
 2. Wizard im Browser auf `http://127.0.0.1:8022/`:
    - Oracle-Verbindung (TNS/User/Passwort — wird verschlüsselt gespeichert).
    - Hoteldaten + Rechnungsnummer-Pattern.
-   - Wizard zeigt das **Trigger-SQL** → der **DBA** führt es einmalig in der
-     Suite8-Datenbank aus.
+   - Wizard legt den **Trigger** selbst in der Suite8-Datenbank an (mit Erklärung und
+     Auswahl, welche Rechnungsmails angehalten werden). Nur wenn dem Datenbankbenutzer
+     das Recht fehlt, zeigt er den Befehl für den **DBA**
 3. Der Dienst `Suite8XRechnungSlim` wird installiert (Autostart, Port 8022).
 4. **Ersten Verwalter anlegen:** am Server `http://127.0.0.1:8022/login` öffnen,
    Name und Passwort (mindestens 10 Zeichen) vergeben. Das geht nur am Server

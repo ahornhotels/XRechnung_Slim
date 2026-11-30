@@ -340,3 +340,65 @@ def test_schedule_self_shutdown_beendet_prozess(client):
         setup_api._schedule_self_shutdown(delay=0.01)
         assert fired.wait(timeout=2.0), "os._exit wurde nicht aufgerufen"
     ex.assert_called_once_with(0)
+
+
+# ───────────────────────── Schritt "Trigger" ─────────────────────────
+
+def test_trigger_optionen_schlagen_bei_neuer_einrichtung_die_empfehlung_vor(client):
+    c, cfg, setup_api = client
+    liste = {"fehler": None, "zeilen": [
+        {"typ": "1", "name": "Firma", "bezeichnung": "Company", "anzahl": 5, "inaktiv": False},
+        {"typ": "1", "name": "Firma", "bezeichnung": "Alt", "anzahl": 1, "inaktiv": True},
+        {"typ": "2", "name": "Reisebüro/Agentur", "bezeichnung": "TA", "anzahl": 2, "inaktiv": False},
+        {"typ": "4", "name": "Individuell", "bezeichnung": "Guest", "anzahl": 9, "inaktiv": False}]}
+    with patch("modules.xrechnung_filter.karteitypen_liste", return_value=liste):
+        j = c.get("/api/setup/trigger-optionen").json()
+        assert [t["typ"] for t in j["typen"]] == ["1", "2", "4"]
+        assert j["empfehlung"] is True and j["karteitypen"] == ["1", "2"] and j["karteitypen_pruefen"] is True
+        assert j["ohne_steuer"] is False and j["umsatz_ohne_steuer"] is False
+        # schon gespeicherte Werte gehen vor
+        (cfg / "hotel.json").write_text(json.dumps({"xrechnung_karteitypen": [], "trigger_ohne_steuer_durchlassen": True}),
+                                        encoding="utf-8")
+        j = c.get("/api/setup/trigger-optionen").json()
+        assert j["empfehlung"] is False and j["karteitypen"] == [] and j["karteitypen_pruefen"] is False
+        assert j["ohne_steuer"] is True
+
+
+def test_trigger_anlegen_speichert_die_auswahl_und_schreibt_den_trigger(client):
+    c, cfg, _ = client
+    (cfg / "hotel.json").write_text(json.dumps({
+        "suite8_recognize_subject_pattern": r"Rechnung Nr\.?\s*(?P<zinv_number>\d+)", "hotel_code": "X"}), encoding="utf-8")
+    from slim.api_slim import trigger_sql as ts
+    with patch.object(ts, "trigger_abgleichen", return_value={"status": "geschrieben", "meldung": "ok"}) as ab:
+        j = c.post("/api/setup/trigger", json={"karteitypen": ["1", "2", "3"], "karteitypen_pruefen": True}).json()
+    assert ab.call_args[0] == (False, "setup")
+    assert j["status"] == "geschrieben" and "XCCA_INTERNALCATEGORY" in j["sql"]
+    hotel = json.loads((cfg / "hotel.json").read_text(encoding="utf-8"))
+    assert hotel["xrechnung_karteitypen"] == ["1", "2", "3"] and hotel["trigger_karteitypen_pruefen"] is True
+    assert hotel["trigger_ohne_steuer_durchlassen"] is False and hotel["hotel_code"] == "X"
+
+
+def test_trigger_anlegen_ohne_datenbank_meldet_den_grund_und_liefert_den_befehl(client):
+    c, cfg, _ = client
+    j = c.post("/api/setup/trigger", json={"karteitypen": [], "ueberschreiben": False}).json()
+    assert j["status"] == "nicht_pruefbar" and "CREATE OR REPLACE TRIGGER" in j["sql"]    # keine Datenbank (conftest)
+    assert c.post("/api/setup/trigger", json={"karteitypen": ["1; DROP"]}).status_code == 422
+
+
+def test_trigger_schritt_nach_abgeschlossener_einrichtung_gesperrt(client):
+    c, cfg, _ = client
+    _setup_done(cfg)
+    assert c.get("/api/setup/trigger-optionen").status_code == 403
+    assert c.post("/api/setup/trigger", json={}).status_code == 403
+
+
+def test_assistent_erklaert_den_trigger_und_legt_ihn_selbst_an():
+    html = (Path(__file__).resolve().parent.parent / "slim" / "frontend" / "setup.html").read_text(encoding="utf-8")
+    teil = html[html.index("async function renderTrigger"):html.index("// ──────── 7. Hotel")]
+    for txt in ("Was ist ein Trigger?", "/api/setup/trigger-optionen", "/api/setup/trigger",
+                "Speichern und Trigger in Suite8 anlegen", "Sie müssen nichts kopieren",
+                "1. Wer bekommt eine XRechnung?", "2. Sollen die übrigen Mails gar nicht erst angehalten werden?",
+                "3. Rechnungen ohne Steuerbetrag", "4. Rechnungen mit Umsatz ohne Steuerbuchung",
+                "Befehl für den Datenbank-Administrator", "Vorhandenen Trigger ersetzen"):
+        assert txt in teil, txt
+    assert teil.count("<b>Beispiel") >= 5 and teil.count("Empfehlung</span>") == 4

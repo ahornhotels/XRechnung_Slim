@@ -54,9 +54,13 @@ Der Assistent fragt in 8 Schritten alles Nötige ab:
    (`Rechnung Nr. <Nummer>`). Kopieren Sie einen echten Mail-Betreff
    aus Suite8 in das Testfeld, dann „Pattern jetzt testen“. Wenn der
    Treffer grün ist: „Pattern speichern“
-6. **SQL für Datenbank-Administrator** – der Assistent zeigt ein
-   fertiges SQL. Knopf „In Zwischenablage kopieren“ → das SQL Ihrem
-   Suite8-DBA per Mail oder Ticket senden. Der DBA führt es einmal aus
+6. **Trigger** – der Assistent erklärt, was der Trigger ist, und stellt
+   vier Fragen mit Beispiel und Empfehlung: Wer bekommt eine XRechnung
+   (Karteitypen), sollen die übrigen Mails gar nicht erst angehalten
+   werden, und zwei Sonderfälle zur Steuer. Knopf „Speichern und Trigger
+   in Suite8 anlegen“ → der Assistent legt den Trigger selbst an. Nur wenn
+   dem Datenbankbenutzer das Recht fehlt, zeigt er den Befehl für den
+   Suite8-DBA; die Einrichtung geht trotzdem weiter
 7. **Hotel** – Hauskürzel, Ansprechpartner Buchhaltung usw. „Speichern“
 8. **Fertig** – Knopf „Service installieren und starten“. Der Assistent
    meldet „Service wurde installiert und gestartet“
@@ -409,8 +413,15 @@ und macht weiter.
 
 Heißt meist: Der Oracle-Benutzer hat keine `INSERT`-Rechte auf die
 Tabelle `WUSS`. Der Assistent zeigt in diesem Fall das passende
-`INSERT`-SQL – das kann der DBA zusammen mit dem Trigger-SQL aus
-Schritt 6 ausführen.
+`INSERT`-SQL für den DBA.
+
+### „Der Trigger wurde nicht angelegt“ in Schritt 6
+
+Heißt meist: Dem Oracle-Benutzer fehlt das Recht `CREATE TRIGGER` (bei
+fremdem Tabellenbesitzer `CREATE ANY TRIGGER`). Der Assistent nennt den
+passenden `GRANT` und zeigt den Befehl, mit dem der DBA den Trigger selbst
+anlegen kann. Die Auswahl ist gespeichert; später genügt unter
+Konfiguration → XRechnung der Knopf „Trigger jetzt nach Suite8 schreiben“.
 
 ### Passwort des Verwalters vergessen
 
