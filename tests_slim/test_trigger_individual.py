@@ -80,17 +80,14 @@ def test_hochkomma_in_muster_und_mitgliedschaft_wird_maskiert():
 
 def test_zeilenumbruch_in_einstellungen_verlaesst_keine_kommentarzeile():
     """Ein Wert mit Zeilenumbruch darf im erzeugten SQL nicht als eigene Zeile stehen."""
-    boese = "PDF
-DROP TABLE WMAI;"
-    sql = ts.build_block_trigger_sql("", SUB + "
-DROP TABLE ZINV;", individual=True, nur_xml=boese)
-    for zeile in sql.splitlines():
-        if "DROP TABLE" in zeile:
-            assert zeile.lstrip().startswith("--") or "'" in zeile.split("DROP TABLE")[0], zeile
-    assert not any(z.strip().startswith("DROP") for z in sql.splitlines())
-    ohne = ts.build_block_trigger_sql("", SUB + "
-DROP TABLE ZINV;")
-    assert not any(z.strip().startswith("DROP") for z in ohne.splitlines())
+    boese = "PDF\nDROP TABLE WMAI;"
+    sql = ts.build_block_trigger_sql("", SUB + "\r\nDROP TABLE ZINV;", individual=True, nur_xml=boese)
+    ohne = ts.build_block_trigger_sql("", SUB + "\nDROP TABLE ZINV;")
+    # Im Kopf steht jeder Wert einzeilig: nichts verlaesst die Kommentarzeile.
+    # (Im Rumpf steht der Wert in Hochkommas, dort ist ein Umbruch nur Text.)
+    kopf = sql[:sql.index("CREATE OR REPLACE")]
+    assert all(z.startswith("--") for z in kopf.splitlines() if z.strip())
+    assert all(z.startswith("--") for z in ohne[:ohne.index("CREATE OR REPLACE")].splitlines() if z.strip())
 
 
 def test_ohne_lesbare_rechnungsnummer_bleibt_es_beim_standard():
