@@ -9,7 +9,8 @@ Wizard-Schritte (8):
   3. Hotel-Stammdaten          GET  /api/setup/wuss/standard
   4. UDEF-Keys                 GET  /api/setup/wuss/udef
                                POST /api/setup/wuss/udef
-  5. BLOCKSEND-Trigger         GET  /api/setup/trigger-sql
+  5. BLOCKSEND-Trigger         GET  /api/setup/trigger-optionen, POST /api/setup/trigger
+                              (GET /api/setup/trigger-sql: Befehl fuer den DBA)
   6. Pattern (subject/filename) POST /api/setup/pattern
   7. Hotel-Config              POST /api/setup/hotel
   8. Fertigstellen             POST /api/setup/finish
@@ -305,10 +306,72 @@ async def trigger_sql():
 
     # Gemeinsamer Generator (inkl. Idempotenz-Guard + Oracle-Regex-Konvertierung),
     # damit Wizard und Post-Setup-Endpoint exakt identisches SQL liefern.
-    from slim.api_slim.trigger_sql import build_block_trigger_sql
-    sql = build_block_trigger_sql(fn_pat, sub_pat)
+    from slim.api_slim.trigger_sql import build_block_trigger_sql, optionen
+    sql = build_block_trigger_sql(fn_pat, sub_pat, **optionen(hotel))
     return {"sql": sql, "has_filename_pattern": bool(fn_pat),
             "has_subject_pattern": bool(sub_pat)}
+
+
+class TriggerPayload(BaseModel):
+    karteitypen: list[str] = Field(default_factory=list, max_length=20)
+    karteitypen_pruefen: bool = False
+    ohne_steuer: bool = False
+    umsatz_ohne_steuer: bool = False
+    ueberschreiben: bool = False
+
+    @field_validator("karteitypen")
+    @classmethod
+    def _nur_ziffern(cls, v: list) -> list:
+        for t in v:
+            if not str(t).isdigit() or len(str(t)) > 6:
+                raise ValueError(f"{t!r} ist kein Karteityp")
+        return [str(t) for t in v]
+
+
+@router.get("/trigger-optionen")
+async def trigger_optionen():
+    """Was der Schritt "Trigger" anzeigt: die Karteitypen dieser Suite8 und
+    die Werte aus hotel.json. Ist noch nichts gespeichert, die Empfehlung
+    (Firma, Reisebuero/Agentur, Reservierungsstelle; Pruefung im Trigger ein)."""
+    _require_setup_mode()
+    from modules.xrechnung_filter import karteitypen_liste
+    hotel = load_json(CONFIG_DIR / "hotel.json", default={}) or {}
+    liste = karteitypen_liste()
+    typen, gesehen = [], set()
+    for z in liste["zeilen"]:
+        if z["typ"] not in gesehen and not z["inaktiv"]:
+            gesehen.add(z["typ"])
+            typen.append({"typ": z["typ"], "name": z["name"], "bezeichnung": z["bezeichnung"]})
+    neu = "xrechnung_karteitypen" not in hotel and "trigger_karteitypen_pruefen" not in hotel
+    return {
+        "typen": typen, "fehler": liste["fehler"], "empfehlung": neu,
+        "karteitypen": ([t["typ"] for t in typen if t["typ"] in ("1", "2", "3")] if neu
+                        else [str(t) for t in (hotel.get("xrechnung_karteitypen") or [])]),
+        "karteitypen_pruefen": True if neu else hotel.get("trigger_karteitypen_pruefen") is True,
+        "ohne_steuer": hotel.get("trigger_ohne_steuer_durchlassen") is True,
+        "umsatz_ohne_steuer": hotel.get("trigger_umsatz_ohne_steuer_durchlassen") is True,
+    }
+
+
+@router.post("/trigger")
+async def trigger_anlegen(payload: TriggerPayload):
+    """Speichert die Auswahl in hotel.json und schreibt den Trigger nach
+    Suite8. Scheitert das Schreiben (fehlendes Recht, von Hand angepasster
+    Trigger), bleibt die Auswahl gespeichert; die Antwort nennt den Grund und
+    enthaelt den Befehl fuer den Datenbank-Administrator."""
+    _require_setup_mode()
+    hotel_path = CONFIG_DIR / "hotel.json"
+    cfg = load_json(hotel_path, default={}) or {}
+    cfg["xrechnung_karteitypen"] = payload.karteitypen
+    cfg["trigger_karteitypen_pruefen"] = payload.karteitypen_pruefen
+    cfg["trigger_ohne_steuer_durchlassen"] = payload.ohne_steuer
+    cfg["trigger_umsatz_ohne_steuer_durchlassen"] = payload.umsatz_ohne_steuer
+    save_json(hotel_path, cfg)
+    from slim.api_slim import trigger_sql as ts
+    out = ts.trigger_abgleichen(payload.ueberschreiben, "setup")
+    if "sql" not in out:
+        out["sql"] = ts.build_block_trigger_sql(*ts._muster_cfg(cfg), **ts.optionen(cfg))
+    return out
 
 
 # ───────────────────────────── Pattern ─────────────────────────────
