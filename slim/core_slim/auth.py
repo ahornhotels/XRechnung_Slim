@@ -159,10 +159,10 @@ class SessionStore:
         self._s: dict[str, dict] = {}
         self._lock = threading.Lock()
 
-    def create(self, name: str) -> str:
+    def create(self, name: str, ad: bool = False) -> str:
         token = secrets.token_urlsafe(32)
         with self._lock:
-            self._s[token] = {"user": name, "seen": self.clock()}
+            self._s[token] = {"user": name, "seen": self.clock(), "ad": ad}
         return token
 
     def get(self, token: Optional[str]) -> Optional[dict]:
