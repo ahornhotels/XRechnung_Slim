@@ -70,6 +70,9 @@ def test_verfahren_und_port():
     assert n["verfahren"] == "ntlm" and n["port"] == 389
     assert ad_login.einstellungen({**AD, "ad_verfahren": "ntlm", "ad_port": 636})["port"] == 389
     assert ad_login.einstellungen({**AD, "ad_verfahren": "ntlm", "ad_port": 3268})["port"] == 3268
+    assert ad_login.einstellungen({**AD, "ad_verfahren": "ntlm", "ad_port": 88})["port"] == 389
+    assert ad_login.einstellungen({**AD, "ad_port": 389})["port"] == 636
+    assert ad_login.einstellungen({**AD, "ad_verfahren": "unsinn"})["verfahren"] == "ldaps"
     assert ad_login.einstellungen({**AD, "ad_port": 0})["port"] == 636
 
 
@@ -77,14 +80,14 @@ def test_abgebrochene_verschluesselung_wird_erklaert():
     cfg = ad_login.einstellungen(AD)
     text = ad_login._klartext("dc1", OSError("[WinError 10054] Eine vorhandene Verbindung wurde geschlossen"), cfg)
     assert "kein Zertifikat" in text.replace("kein \n", "kein ") or "Zertifikat für LDAPS" in text
-    assert "NTLM" in text
+    assert "Kerberos" in text
 
 
 def test_einstellungen_im_schema():
     sec = next(s for s in settings_schema.SECTIONS if s.id == "ad")
     keys = {x.key: x for x in sec.settings}
     assert sec.page == "system" and keys["ad_enabled"].default is False
-    assert keys["ad_verfahren"].default == "ldaps" and keys["ad_verfahren"].choices == ("ldaps", "ntlm")
+    assert keys["ad_verfahren"].default == "ldaps" and keys["ad_verfahren"].choices == ("ldaps", "kerberos", "ntlm")
     assert {"ad_server", "ad_domain", "ad_port", "ad_cert_pruefen", "ad_ca_datei",
             "ad_namen_ansehen", "ad_namen_verwalten"} <= set(keys)
     assert settings_schema.coerce(keys["ad_namen_ansehen"], "acc, RES") == ["acc", "RES"]
