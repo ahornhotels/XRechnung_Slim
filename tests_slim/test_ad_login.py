@@ -67,6 +67,7 @@ def env(tmp_path, monkeypatch):
     monkeypatch.setattr(auth_api, "USERS", users)
     monkeypatch.setattr(auth_api, "SESSIONS", auth.SessionStore())
     monkeypatch.setattr(auth_api, "GUARD", auth.LoginGuard())
+    monkeypatch.setattr(auth_api, "AD_GUARD", auth.LoginGuard(limit=3, window=15 * 60))
     monkeypatch.setattr(auth_api, "DATA_DIR", tmp_path)
     monkeypatch.setattr(auth_api, "_is_local", lambda request: False)
     monkeypatch.setattr(auth_api, "_setup_done", lambda: True)
@@ -124,6 +125,18 @@ def test_falsches_ad_passwort(env):
     stand["antwort"] = ("falsch", "52e")
     r = _login(client, "ACC13")
     assert r.status_code == 401 and r.json()["detail"] == "Anmeldung fehlgeschlagen"
+
+
+def test_nach_drei_fehlversuchen_geht_fuer_das_konto_nichts_mehr_an_die_domaene(env):
+    client, stand = env
+    stand["antwort"] = ("falsch", "52e")
+    for schreibweise in ("ACC13", "acc13", "Acc13"):
+        assert _login(client, schreibweise).status_code == 401
+    stand["antwort"] = ("ok", "")
+    for schreibweise in ("aCC13", "ACC13"):
+        assert _login(client, schreibweise).status_code == 429
+    assert len(stand["aufrufe"]) == 3            # die Domäne sieht höchstens drei Fehlversuche
+    assert _login(client, "ACC14").status_code == 200      # andere Konten sind nicht betroffen
 
 
 def test_domaenencontroller_nicht_erreichbar_wird_gesagt_und_sperrt_nicht(env):

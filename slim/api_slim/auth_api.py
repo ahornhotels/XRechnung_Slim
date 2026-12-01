@@ -30,6 +30,10 @@ DATA_DIR = Path(__file__).resolve().parent.parent / "data"
 USERS = auth.UserStore(DATA_DIR / "users.json")
 SESSIONS = auth.SessionStore()
 GUARD = auth.LoginGuard()
+# AD-Konten (Kanal AHORN): Fehlversuche je Konto, egal von welcher Adresse und
+# in welcher Schreibweise. Bewusst unter der ueblichen Kontosperre der Domaene,
+# damit niemand ueber Slim ein Windows-Konto sperren kann.
+AD_GUARD = auth.LoginGuard(limit=3, window=15 * 60)
 COOKIE = "slim_session"
 
 # Ohne Anmeldung erreichbar (Setup hat seinen eigenen Schutz: _require_setup_mode)
@@ -215,6 +219,10 @@ def login(payload: LoginPayload, request: Request):
         # Active Directory (Kanal AHORN): Der Name ist in den Einstellungen
         # freigegeben, das Passwort prueft der Domaenencontroller.
         ad_name = name.upper()
+        key = f"{_client_ip(request)}|{ad_name}"      # eine Schreibweise, ein Zaehler
+        if AD_GUARD.blocked(ad_name) or (not local and GUARD.blocked(key)):
+            _audit("login_blocked", user=ad_name, ip=_client_ip(request), ad=True)
+            raise HTTPException(429, "Zu viele Fehlversuche für diesen Benutzer. Bitte in 15 Minuten erneut versuchen.")
         status, grund = ad_login.anmelden(ad_name, payload.password, cfg)
         if status == "fehler":
             if local:
@@ -224,12 +232,14 @@ def login(payload: LoginPayload, request: Request):
             raise HTTPException(503, "Der Anmeldeserver (Active Directory) ist nicht erreichbar. "
                                      "Bitte den Verwalter verständigen.")
         if status != "ok":
+            AD_GUARD.fail(ad_name)
             if local:
                 _local_failed(name[:64])
             else:
                 GUARD.fail(key)
             _audit("login_failed", user=ad_name, ip=_client_ip(request), ad=True)
             raise fail
+        AD_GUARD.ok(ad_name)
         GUARD.ok(key)
         if local:
             _local_slot_release(name[:64])
