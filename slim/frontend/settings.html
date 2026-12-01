@@ -292,7 +292,7 @@ document.addEventListener("click", async (e) => {
     try {
       const r = await api("/api/settings/ad-test", "POST");
       status.className = "status " + (r.ok ? "ok" : "bad");
-      status.textContent = r.ok ? "Domänencontroller erreichbar, Zertifikat in Ordnung: " + r.server.join("; ") : ("Fehler: " + r.error);
+      status.textContent = r.ok ? "In Ordnung – " + r.server.join("; ") : ("Fehler: " + r.error);
     } catch (err) { status.className = "status bad"; status.textContent = err.message; }
   }
   if (e.target.id === "restart") {
