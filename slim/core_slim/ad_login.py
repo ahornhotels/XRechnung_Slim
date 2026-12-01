@@ -4,15 +4,23 @@ slim/core_slim/ad_login.py
 Anmeldung mit Active-Directory-Benutzern (nur Kanal AHORN).
 
 Der Rechner muss nicht in der Domäne sein: Slim meldet sich mit Benutzername
-und Passwort per LDAPS (Standard Port 636) am Domänencontroller an. Gelingt
-das, stimmt das Passwort. Es wird nirgends gespeichert.
+und Passwort am Domänencontroller an. Gelingt das, stimmt das Passwort. Es
+wird nirgends gespeichert. Zwei Verfahren (ad_verfahren):
+
+  ldaps - verschlüsselt über Port 636; der Domänencontroller braucht dafür ein
+          Zertifikat.
+  ntlm  - über Port 389 ohne Verschlüsselung der Verbindung, für Domänen-
+          controller ohne Zertifikat. Das Passwort geht dabei nicht über das
+          Netz (Frage-Antwort-Verfahren NTLMv2), die Verbindung selbst ist
+          aber nicht gegen Mitlesen oder Umleiten geschützt. Verlangt die
+          Domäne signierte LDAP-Verbindungen, lehnt sie dieses Verfahren ab.
 
 Wer sich anmelden darf, steht in den Einstellungen als Liste von Namens-
 anfängen: „ACC“ lässt ACC, ACC1, ACC13 … zu (Anfang, danach nur Ziffern),
 nicht aber ACCOUNT. Groß- und Kleinschreibung spielt keine Rolle. Die Rolle
 ergibt sich aus der Liste, in der der Anfang steht.
 
-Einstellungen (app_settings.json): ad_enabled, ad_server, ad_domain, ad_port,
+Einstellungen (app_settings.json): ad_enabled, ad_verfahren, ad_server, ad_domain, ad_port,
 ad_cert_pruefen, ad_ca_datei, ad_namen_ansehen, ad_namen_verwalten.
 """
 from __future__ import annotations
@@ -20,6 +28,7 @@ from __future__ import annotations
 import logging
 import re
 import ssl
+import struct
 from typing import Optional
 
 from core.config_loader import load_app_settings
@@ -38,12 +47,17 @@ def _liste(wert) -> list:
 def einstellungen(roh: Optional[dict] = None) -> dict:
     """Die AD-Einstellungen in fester Form (fehlende Werte = Vorgabe)."""
     a = load_app_settings() if roh is None else roh
+    verfahren = "ntlm" if str(a.get("ad_verfahren") or "").strip().lower() == "ntlm" else "ldaps"
+    standard = 389 if verfahren == "ntlm" else 636
     try:
-        port = int(a.get("ad_port") or 636)
+        port = int(a.get("ad_port") or 0) or standard
     except (TypeError, ValueError):
-        port = 636
+        port = standard
+    if verfahren == "ntlm" and port == 636:
+        port = 389          # 636 ist der verschluesselte Port, dort antwortet NTLM ohne TLS nie
     return {
         "aktiv": a.get("ad_enabled") is True,
+        "verfahren": verfahren,
         "server": _liste(a.get("ad_server")),
         "domain": str(a.get("ad_domain") or "").strip(),
         "port": port,
@@ -82,6 +96,55 @@ def unvollstaendig(cfg: dict) -> Optional[str]:
     return None
 
 
+def _md4(daten: bytes) -> bytes:
+    """MD4 (RFC 1320). Das ausgelieferte Python (OpenSSL 3) bietet MD4 nicht
+    mehr an, NTLM braucht es fuer den Passwort-Hash."""
+    def rot(x, n):
+        return ((x << n) | (x >> (32 - n))) & 0xFFFFFFFF
+    msg = daten + b"\x80" + b"\x00" * ((55 - len(daten)) % 64) + struct.pack("<Q", len(daten) * 8)
+    a, b, c, d = 0x67452301, 0xEFCDAB89, 0x98BADCFE, 0x10325476
+    for off in range(0, len(msg), 64):
+        x = struct.unpack("<16I", msg[off:off + 64])
+        aa, bb, cc, dd = a, b, c, d
+        for i in range(16):
+            k, s = i, (3, 7, 11, 19)[i % 4]
+            a, b, c, d = d, rot((a + ((b & c) | (~b & d)) + x[k]) & 0xFFFFFFFF, s), b, c
+        for i in range(16):
+            k, s = (i % 4) * 4 + i // 4, (3, 5, 9, 13)[i % 4]
+            a, b, c, d = d, rot((a + ((b & c) | (b & d) | (c & d)) + x[k] + 0x5A827999) & 0xFFFFFFFF, s), b, c
+        for i in range(16):
+            k, s = (0, 8, 4, 12, 2, 10, 6, 14, 1, 9, 5, 13, 3, 11, 7, 15)[i], (3, 9, 11, 15)[i % 4]
+            a, b, c, d = d, rot((a + (b ^ c ^ d) + x[k] + 0x6ED9EBA1) & 0xFFFFFFFF, s), b, c
+        a, b, c, d = (a + aa) & 0xFFFFFFFF, (b + bb) & 0xFFFFFFFF, (c + cc) & 0xFFFFFFFF, (d + dd) & 0xFFFFFFFF
+    return struct.pack("<4I", a, b, c, d)
+
+
+def nt_hash(passwort: str) -> str:
+    """NT-Hash eines Passworts als Hex (MD4 ueber UTF-16LE)."""
+    return _md4(passwort.encode("utf-16-le")).hex()
+
+
+def _server(host: str, cfg: dict):
+    from ldap3 import NONE, Server
+    if cfg["verfahren"] == "ntlm":
+        return Server(host, port=cfg["port"], use_ssl=False, connect_timeout=5, get_info=NONE)
+    return Server(host, port=cfg["port"], use_ssl=True, tls=_tls(cfg), connect_timeout=5, get_info=NONE)
+
+
+def _klartext(host: str, fehler: Exception, cfg: dict) -> str:
+    text = str(fehler)
+    if cfg["verfahren"] == "ldaps" and ("10054" in text or "session terminated" in text or "EOF occurred" in text):
+        return (f"{host}: Der Domänencontroller hat die verschlüsselte Verbindung abgebrochen. Meist hat er kein "
+                "Zertifikat für LDAPS. Abhilfe: Zertifikat auf dem Domänencontroller einrichten oder das "
+                "Verfahren „NTLM über Port 389“ wählen.")
+    if "CERTIFICATE_VERIFY_FAILED" in text:
+        return (f"{host}: Dem Zertifikat des Domänencontrollers wird nicht vertraut. Stammzertifikat in Windows "
+                "importieren oder als Datei eintragen.")
+    if "10061" in text or "10060" in text or "timed out" in text:
+        return f"{host}: Auf Port {cfg['port']} nicht erreichbar (Name, Firewall oder Port prüfen)."
+    return f"{host}: {text}"[:300]
+
+
 def _tls(cfg: dict):
     from ldap3 import Tls
     return Tls(validate=ssl.CERT_REQUIRED if cfg["cert_pruefen"] else ssl.CERT_NONE,
@@ -98,52 +161,63 @@ def anmelden(name: str, passwort: str, cfg: dict) -> tuple:
     if fehlt:
         return "fehler", fehlt
     try:
-        from ldap3 import NONE, SIMPLE, Connection, Server
+        from ldap3 import NTLM, SIMPLE, Connection
         from ldap3.core.exceptions import LDAPException
     except ImportError:
         return "fehler", "Das Python-Paket ldap3 fehlt in dieser Installation."
+    if cfg["verfahren"] == "ntlm":
+        # Als Hash uebergeben: ldap3 rechnet damit weiter und braucht selbst kein MD4.
+        zugang = {"user": f"{cfg['domain']}\\{name}", "password": "0" * 32 + ":" + nt_hash(passwort),
+                  "authentication": NTLM}
+    else:
+        zugang = {"user": f"{name}@{cfg['domain']}", "password": passwort, "authentication": SIMPLE}
     grund = ""
     for host in cfg["server"]:
         try:
-            srv = Server(host, port=cfg["port"], use_ssl=True, tls=_tls(cfg), connect_timeout=5, get_info=NONE)
-            conn = Connection(srv, user=f"{name}@{cfg['domain']}", password=passwort,
-                              authentication=SIMPLE, receive_timeout=10, raise_exceptions=False)
+            conn = Connection(_server(host, cfg), receive_timeout=10, raise_exceptions=False, **zugang)
             if conn.bind():
                 conn.unbind()
                 return "ok", ""
             ergebnis = conn.result or {}
-            if ergebnis.get("description") == "invalidCredentials":
+            art = ergebnis.get("description")
+            if art == "invalidCredentials":
                 return "falsch", str(ergebnis.get("message") or "")[:200]
-            grund = f"{host}: {ergebnis.get('description')} {ergebnis.get('message') or ''}".strip()[:300]
+            if art == "strongerAuthRequired":
+                return "fehler", (f"{host}: Die Domäne verlangt signierte oder verschlüsselte LDAP-Verbindungen und "
+                                  "lehnt dieses Verfahren ab. Abhilfe: Zertifikat auf dem Domänencontroller und "
+                                  "Verfahren „LDAPS“.")
+            grund = (f"{host}: {art or conn.last_error or 'keine Antwort auf die Anmeldung'} "
+                     f"{ergebnis.get('message') or ''}").strip()[:300]
         except (LDAPException, OSError, ssl.SSLError) as e:
-            grund = f"{host}: {e}"[:300]
+            grund = _klartext(host, e, cfg)
     return "fehler", grund
 
 
 def verbindung_testen(cfg: dict) -> dict:
-    """Baut die verschlüsselte Verbindung zu jedem Domänencontroller auf (ohne Anmeldung)."""
+    """Baut die Verbindung zu jedem Domänencontroller auf (ohne Anmeldung);
+    bei LDAPS einschließlich Verschlüsselung und Zertifikat."""
     fehlt = unvollstaendig(cfg)
     if fehlt:
         return {"ok": False, "error": fehlt}
     try:
-        from ldap3 import NONE, Connection, Server
+        from ldap3 import Connection
         from ldap3.core.exceptions import LDAPException
     except ImportError:
         return {"ok": False, "error": "Das Python-Paket ldap3 fehlt in dieser Installation."}
     ergebnisse, alle_ok = [], True
     for host in cfg["server"]:
         try:
-            conn = Connection(Server(host, port=cfg["port"], use_ssl=True, tls=_tls(cfg), connect_timeout=5, get_info=NONE),
-                              receive_timeout=10)
+            conn = Connection(_server(host, cfg), receive_timeout=10)
             conn.open()
-            ergebnisse.append(f"{host}: erreichbar")
+            ergebnisse.append(f"{host}: erreichbar auf Port {cfg['port']}"
+                              + (", Zertifikat in Ordnung" if cfg["verfahren"] == "ldaps" and cfg["cert_pruefen"] else ""))
             try:
                 conn.unbind()
             except Exception:
                 pass
         except (LDAPException, OSError, ssl.SSLError) as e:
             alle_ok = False
-            ergebnisse.append(f"{host}: {e}"[:300])
+            ergebnisse.append(_klartext(host, e, cfg))
     out = {"ok": alle_ok, "server": ergebnisse}
     if not alle_ok:
         out["error"] = "; ".join(ergebnisse)

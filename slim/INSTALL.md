@@ -101,9 +101,12 @@ von selbst. Protokoll: `auto_update`, `auto_update_fehler`,
 
 **Anmeldung mit Windows-Benutzern (nur Kanal AHORN):** System → „Anmeldung
 mit Windows-Benutzern (Active Directory)“. Der Slim-Rechner muss nicht in der
-Domäne sein; er braucht den Domänencontroller über LDAPS (Port 636) und muss
+Domäne sein. Verfahren „LDAPS“: Domänencontroller über Port 636, Slim muss
 dessen Zertifikat vertrauen (Stammzertifikat in Windows importieren oder als
-PEM-Datei eintragen). Wer sich anmelden darf, bestimmen Namensanfänge:
+PEM-Datei eintragen). Verfahren „NTLM über Port 389“: für Domänencontroller
+ohne Zertifikat; das Passwort geht nicht über das Netz, die Verbindung ist
+aber unverschlüsselt (nur internes Netz) und scheitert, wenn die Domäne
+signierte LDAP-Verbindungen verlangt. Wer sich anmelden darf, bestimmen Namensanfänge:
 „ACC, RES“ lässt ACC13 und RES2 zu. Lokal bleibt bei eingeschalteter
 AD-Anmeldung nur die Rolle „verwalten“ (Notzugang). Protokoll: `login_ok`
 bzw. `login_failed` mit `ad`, `ad_login_fehler`.
