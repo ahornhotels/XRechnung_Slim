@@ -122,7 +122,7 @@ function input(f) {
 function render(sections) {
   $("sections").innerHTML = sections.map(sec => `
     <div class="card" data-section="${esc(sec.id)}">
-      <h2>${esc(sec.label)}${sec.id === "datenbank" ? '<button class="secondary" id="dbtest">Verbindung testen</button>' : ""}</h2>
+      <h2>${esc(sec.label)}${sec.id === "datenbank" ? '<button class="secondary" id="dbtest">Verbindung testen</button>' : ""}${sec.id === "ad" ? '<button class="secondary" id="adtest">Verbindung testen</button>' : ""}</h2>
       ${sec.fields.map(f => `
         <div class="field">
           <div class="lbl"><label for="f-${esc(f.key)}">${esc(f.label)}</label>${f.restart ? '<span class="tag">Neustart</span>' : ""}${f.info ? `<button type="button" class="info" data-key="${esc(f.key)}" title="Erklärung anzeigen" aria-label="Erklärung zu ${esc(f.label)}">!</button>` : ""}</div>
@@ -284,6 +284,15 @@ document.addEventListener("click", async (e) => {
       const r = await api("/api/settings/db-test", "POST");
       status.className = "status " + (r.ok ? "ok" : "bad");
       status.textContent = r.ok ? "Verbindung in Ordnung." : ("Fehler: " + r.error);
+    } catch (err) { status.className = "status bad"; status.textContent = err.message; }
+  }
+  if (e.target.id === "adtest") {
+    const status = e.target.closest(".card").querySelector(".status");
+    status.className = "status"; status.textContent = "Teste gespeicherte Angaben …";
+    try {
+      const r = await api("/api/settings/ad-test", "POST");
+      status.className = "status " + (r.ok ? "ok" : "bad");
+      status.textContent = r.ok ? "Domänencontroller erreichbar, Zertifikat in Ordnung: " + r.server.join("; ") : ("Fehler: " + r.error);
     } catch (err) { status.className = "status bad"; status.textContent = err.message; }
   }
   if (e.target.id === "restart") {

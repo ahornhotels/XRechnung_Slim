@@ -278,6 +278,16 @@ def db_test():
         return {"ok": False, "error": str(e)[:500]}
 
 
+@router.post("/ad-test")
+def ad_test():
+    """Kanal AHORN: gespeicherte Angaben zum Domänencontroller prüfen."""
+    from slim.core_slim import ad_login
+    try:
+        return ad_login.verbindung_testen(ad_login.einstellungen())
+    except Exception as e:
+        return {"ok": False, "error": str(e)[:500]}
+
+
 @router.put("/{section_id}")
 def put_section(section_id: str, payload: Values, request: Request):
     # Pruefen und Schreiben unter einer Sperre: zwei gleichzeitige Speicher-

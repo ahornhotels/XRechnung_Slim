@@ -99,6 +99,15 @@ aktualisieren“ (`update.json`: `auto_nightly`). Ein Kanalwechsel geschieht nie
 von selbst. Protokoll: `auto_update`, `auto_update_fehler`,
 `auto_update_uebersprungen`.
 
+**Anmeldung mit Windows-Benutzern (nur Kanal AHORN):** System → „Anmeldung
+mit Windows-Benutzern (Active Directory)“. Der Slim-Rechner muss nicht in der
+Domäne sein; er braucht den Domänencontroller über LDAPS (Port 636) und muss
+dessen Zertifikat vertrauen (Stammzertifikat in Windows importieren oder als
+PEM-Datei eintragen). Wer sich anmelden darf, bestimmen Namensanfänge:
+„ACC, RES“ lässt ACC13 und RES2 zu. Lokal bleibt bei eingeschalteter
+AD-Anmeldung nur die Rolle „verwalten“ (Notzugang). Protokoll: `login_ok`
+bzw. `login_failed` mit `ad`, `ad_login_fehler`.
+
 **Update von Version 1.x:** Nach dem Update auf 2.0 ebenfalls einmal Schritt 3
 ausführen.
 

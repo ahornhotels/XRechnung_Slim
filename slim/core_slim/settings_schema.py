@@ -10,6 +10,7 @@ in den Dateien bleiben beim Speichern erhalten.
 import ipaddress
 import re
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any, Callable, Optional
 
 from modules.invoice_fetcher import BT13_FELD_STANDARD, bt13_feld_pruefen, bt13_feldauswahl
@@ -127,6 +128,59 @@ def _bt13_feld(value: str) -> None:
     except ValueError as e:
         raise SettingError(str(e))
 
+
+def _ad_namen(value) -> None:
+    from slim.core_slim.ad_login import NAME_RE
+    for n in value or []:
+        if not NAME_RE.fullmatch(n):
+            raise SettingError(f"„{n}“: nur Buchstaben, Ziffern, Punkt, Bindestrich und Unterstrich (höchstens 32 Zeichen)")
+
+
+def _ad_server(value) -> None:
+    from slim.core_slim.ad_login import HOST_RE
+    for h in value or []:
+        if not HOST_RE.fullmatch(h):
+            raise SettingError(f"„{h}“ ist kein Rechnername")
+
+
+def _ad_domain(value: str) -> None:
+    from slim.core_slim.ad_login import HOST_RE
+    if value and not HOST_RE.fullmatch(value):
+        raise SettingError("Domänenname erwartet, z. B. haus.local")
+
+
+def _datei(value: str) -> None:
+    if value and not Path(value).is_file():
+        raise SettingError("Diese Datei gibt es auf dem Server nicht")
+
+
+_INFO_AD = """
+<h3>Anmeldung mit den Windows-Benutzern (Active Directory)</h3>
+<p>Die Benutzer melden sich an Slim mit demselben Namen und Passwort an wie an
+Windows. Slim fragt dazu den Domänencontroller. Der Slim-Rechner muss
+<b>nicht</b> in der Domäne sein, er muss den Domänencontroller nur im Netz
+erreichen (verschlüsselt, Port 636). Das Passwort wird nicht gespeichert.</p>
+<h3>Wer darf sich anmelden?</h3>
+<p>Eingetragen wird der <b>Anfang des Benutzernamens</b>. „ACC“ lässt ACC,
+ACC1, ACC13 … zu (nach dem Anfang dürfen nur Ziffern folgen), nicht aber
+ACCOUNT. Groß- und Kleinschreibung spielt keine Rolle. Ein vollständiger Name
+wie GM14 lässt genau diesen Benutzer zu.</p>
+<p><b>Beispiel:</b> „Dürfen ansehen“ = ACC, RES und „Dürfen verwalten“ = GM:
+ACC13 und RES2 sehen Übersicht und Rechnungen, GM14 darf zusätzlich
+Einstellungen ändern. FO7 kommt nicht hinein. Steht ein Name in beiden Listen,
+gilt „verwalten“.</p>
+<h3>Lokale Benutzer</h3>
+<p>Ist die Anmeldung eingeschaltet, können sich lokale Benutzer (Menü
+Benutzer) nur noch mit der Rolle „verwalten“ anmelden. Dieser Verwalter ist
+der Notzugang, falls der Domänencontroller nicht erreichbar ist.</p>
+<h3>Zertifikat</h3>
+<p>Der Name unter „Domänencontroller“ muss der Name sein, der im Zertifikat
+des Domänencontrollers steht (z. B. dc1.haus.local), keine IP-Adresse. Kennt
+der Slim-Rechner die Zertifizierungsstelle der Domäne nicht, entweder deren
+Stammzertifikat in Windows unter „Vertrauenswürdige Stammzertifizierungsstellen“
+importieren oder als Datei (PEM) hinterlegen und unten eintragen.
+„Verbindung testen“ prüft die gespeicherten Angaben.</p>
+"""
 
 C, H, A, U = "connection.json", "hotel.json", "app_settings.json", "update.json"
 
@@ -450,6 +504,16 @@ SECTIONS: tuple[Section, ...] = (
         Setting("allowed_ips", A, "Erlaubte Adressen", "IP-Adressen oder Netze (z. B. 192.168.1.0/24), die die Oberfläche erreichen dürfen. localhost ist immer erlaubt.", type="list", restart=True, check=_ip_list, default=[]),
         Setting("log_level", A, "Protokoll-Stufe", "Ausführlichkeit der Logdatei.", type="select", choices=("DEBUG", "INFO", "WARNING", "ERROR"), restart=True, default="INFO"),
         Setting("audit_retention_months", A, "Aufbewahrung Protokoll (Monate)", "Wie lange Audit-Einträge aufbewahrt werden.", type="int", minimum=1, maximum=240, default=24),
+    ), page="system"),
+    Section("ad", "Anmeldung mit Windows-Benutzern (Active Directory)", (
+        Setting("ad_enabled", A, "Anmeldung über Active Directory", "Ein: Die unten freigegebenen Benutzer melden sich mit ihrem Windows-Namen und -Passwort an. Lokal bleibt dann nur der Verwalter.", type="bool", default=False, info=_INFO_AD),
+        Setting("ad_namen_ansehen", A, "Dürfen ansehen", "Anfänge der Benutzernamen, die sich anmelden dürfen, mit Komma getrennt. Beispiel: ACC, RES – dann dürfen ACC13 und RES2 hinein, FO7 nicht.", type="list", default=[], check=_ad_namen),
+        Setting("ad_namen_verwalten", A, "Dürfen verwalten", "Anfänge der Benutzernamen, die zusätzlich Einstellungen ändern dürfen. Beispiel: GM. Leer = kein AD-Benutzer verwaltet.", type="list", default=[], check=_ad_namen),
+        Setting("ad_server", A, "Domänencontroller", "Rechnername, wie er im Zertifikat steht, z. B. dc1.haus.local. Mehrere mit Komma: Der nächste wird versucht, wenn einer nicht antwortet.", type="list", default=[], check=_ad_server),
+        Setting("ad_domain", A, "Domäne", "Name der Domäne, z. B. haus.local. Slim meldet den Benutzer als name@domäne an.", default="", check=_ad_domain),
+        Setting("ad_port", A, "Port", "LDAPS-Port des Domänencontrollers.", type="int", minimum=1, maximum=65535, default=636),
+        Setting("ad_cert_pruefen", A, "Zertifikat prüfen", "Ein (empfohlen): Slim prüft, dass es wirklich mit dem Domänencontroller spricht. Aus: Die Verbindung bleibt verschlüsselt, aber ein fremder Rechner im Netz könnte sich als Domänencontroller ausgeben und Passwörter mitlesen.", type="bool", default=True),
+        Setting("ad_ca_datei", A, "Stammzertifikat (Datei)", "Pfad zur Datei mit dem Stammzertifikat der Domäne (PEM). Leer = Zertifikatsspeicher von Windows.", default="", check=_datei),
     ), page="system"),
     Section("update", "Update", (
         Setting("enabled", U, "Automatische Updates", "Neue Versionen von GitHub einspielen.", type="bool", default=True),

@@ -22,7 +22,7 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse, RedirectResponse
 from pydantic import BaseModel
 
-from slim.core_slim import audit_jsonl, auth
+from slim.core_slim import ad_login, audit_jsonl, auth
 
 logger = logging.getLogger(__name__)
 
@@ -30,6 +30,10 @@ DATA_DIR = Path(__file__).resolve().parent.parent / "data"
 USERS = auth.UserStore(DATA_DIR / "users.json")
 SESSIONS = auth.SessionStore()
 GUARD = auth.LoginGuard()
+# AD-Konten (Kanal AHORN): Fehlversuche je Konto, egal von welcher Adresse und
+# in welcher Schreibweise. Bewusst unter der ueblichen Kontosperre der Domaene,
+# damit niemand ueber Slim ein Windows-Konto sperren kann.
+AD_GUARD = auth.LoginGuard(limit=3, window=15 * 60)
 COOKIE = "slim_session"
 
 # Ohne Anmeldung erreichbar (Setup hat seinen eigenen Schutz: _require_setup_mode)
@@ -125,6 +129,23 @@ def _setup_done() -> bool:
     return (CONFIG_DIR / ".setup_done").exists()
 
 
+def _sitzungsbenutzer(sess: dict | None) -> dict | None:
+    """Benutzer einer Sitzung. AD-Sitzungen (Kanal AHORN) haben keinen Eintrag
+    in der Benutzerdatei: Ob der Name noch darf und mit welcher Rolle, steht
+    bei jeder Anfrage neu in den Einstellungen. Ist die AD-Anmeldung an,
+    bleibt lokal nur die Rolle 'verwalten'."""
+    if not sess:
+        return None
+    cfg = ad_login.einstellungen()
+    if sess.get("ad"):
+        rolle = ad_login.rolle_fuer(sess["user"], cfg)
+        return {"name": sess["user"], "role": rolle, "must_change": False, "ad": True} if rolle else None
+    user = USERS.get(sess["user"])
+    if user and cfg["aktiv"] and user.get("role") != "verwalten":
+        return None
+    return user
+
+
 async def middleware(request: Request, call_next):
     path = request.url.path
     if path in _PUBLIC:
@@ -134,8 +155,7 @@ async def middleware(request: Request, call_next):
         # /api/config/pattern/*) laeuft ohne Anmeldung - es gibt noch keine
         # Benutzer. Nur lokal und nur, solange niemand angelegt ist.
         return await call_next(request)
-    sess = SESSIONS.get(request.cookies.get(COOKIE))
-    user = USERS.get(sess["user"]) if sess else None
+    user = _sitzungsbenutzer(SESSIONS.get(request.cookies.get(COOKIE)))
     if not user:
         return _deny(request, 401, "Nicht angemeldet")
     if user.get("must_change") and path not in _SELF:
@@ -158,8 +178,7 @@ class PasswordPayload(BaseModel):
 
 
 def current_user(request: Request) -> dict | None:
-    sess = SESSIONS.get(request.cookies.get(COOKIE))
-    return USERS.get(sess["user"]) if sess else None
+    return _sitzungsbenutzer(SESSIONS.get(request.cookies.get(COOKIE)))
 
 
 @router.get("/state")
@@ -171,6 +190,7 @@ def state(request: Request):
         "user": user["name"] if user else None,
         "role": user.get("role") if user else None,
         "must_change": bool(user.get("must_change")) if user else False,
+        "ad": bool(user.get("ad")) if user else False,
         "local": _is_local(request),
         "setup_done": _setup_done(),
     }
@@ -193,7 +213,45 @@ def login(payload: LoginPayload, request: Request):
         _audit("login_throttled", user=name)
         raise HTTPException(429, "Bitte eine Sekunde warten und erneut versuchen")
     user = USERS.get(name)
+    cfg = ad_login.einstellungen()
+    ad_rolle = None if user else ad_login.rolle_fuer(name, cfg)
+    if ad_rolle:
+        # Active Directory (Kanal AHORN): Der Name ist in den Einstellungen
+        # freigegeben, das Passwort prueft der Domaenencontroller.
+        ad_name = name.upper()
+        key = f"{_client_ip(request)}|{ad_name}"      # eine Schreibweise, ein Zaehler
+        if AD_GUARD.blocked(ad_name) or (not local and GUARD.blocked(key)):
+            _audit("login_blocked", user=ad_name, ip=_client_ip(request), ad=True)
+            raise HTTPException(429, "Zu viele Fehlversuche für diesen Benutzer. Bitte in 15 Minuten erneut versuchen.")
+        status, grund = ad_login.anmelden(ad_name, payload.password, cfg)
+        if status == "fehler":
+            if local:
+                _local_slot_release(name[:64])
+            logger.error("AD-Anmeldung nicht möglich: %s", grund)
+            _audit("ad_login_fehler", user=ad_name, error=grund)
+            raise HTTPException(503, "Der Anmeldeserver (Active Directory) ist nicht erreichbar. "
+                                     "Bitte den Verwalter verständigen.")
+        if status != "ok":
+            AD_GUARD.fail(ad_name)
+            if local:
+                _local_failed(name[:64])
+            else:
+                GUARD.fail(key)
+            _audit("login_failed", user=ad_name, ip=_client_ip(request), ad=True)
+            raise fail
+        AD_GUARD.ok(ad_name)
+        GUARD.ok(key)
+        if local:
+            _local_slot_release(name[:64])
+        token = SESSIONS.create(ad_name, ad=True)
+        _audit("login_ok", user=ad_name, ad=True, role=ad_rolle)
+        resp = JSONResponse({"ok": True, "role": ad_rolle, "must_change": False})
+        resp.set_cookie(COOKIE, token, httponly=True, samesite="strict", path="/")
+        return resp
     ok = auth.verify_password(payload.password, user["hash"] if user else _DUMMY_HASH)
+    if user and ok and cfg["aktiv"] and user.get("role") != "verwalten":
+        # Mit AD-Anmeldung bleibt lokal nur der Verwalter.
+        ok = False
     if not user or not ok:
         if local:
             _local_failed(name[:64])
@@ -228,6 +286,8 @@ def change_password(payload: PasswordPayload, request: Request):
     user = current_user(request)
     if not user:
         raise HTTPException(401, "Nicht angemeldet")
+    if user.get("ad"):
+        raise HTTPException(400, "Dieses Passwort wird im Active Directory geändert, nicht in Slim.")
     if not auth.verify_password(payload.old, user["hash"]):
         raise HTTPException(400, "Bisheriges Passwort falsch")
     try:
