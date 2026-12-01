@@ -54,9 +54,13 @@ Der Assistent fragt in 8 Schritten alles Nötige ab:
    (`Rechnung Nr. <Nummer>`). Kopieren Sie einen echten Mail-Betreff
    aus Suite8 in das Testfeld, dann „Pattern jetzt testen“. Wenn der
    Treffer grün ist: „Pattern speichern“
-6. **SQL für Datenbank-Administrator** – der Assistent zeigt ein
-   fertiges SQL. Knopf „In Zwischenablage kopieren“ → das SQL Ihrem
-   Suite8-DBA per Mail oder Ticket senden. Der DBA führt es einmal aus
+6. **Trigger** – der Assistent erklärt, was der Trigger ist, und stellt
+   vier Fragen mit Beispiel und Empfehlung: Wer bekommt eine XRechnung
+   (Karteitypen), sollen die übrigen Mails gar nicht erst angehalten
+   werden, und zwei Sonderfälle zur Steuer. Knopf „Speichern und Trigger
+   in Suite8 anlegen“ → der Assistent legt den Trigger selbst an. Nur wenn
+   dem Datenbankbenutzer das Recht fehlt, zeigt er den Befehl für den
+   Suite8-DBA; die Einrichtung geht trotzdem weiter
 7. **Hotel** – Hauskürzel, Ansprechpartner Buchhaltung usw. „Speichern“
 8. **Fertig** – Knopf „Service installieren und starten“. Der Assistent
    meldet „Service wurde installiert und gestartet“
@@ -262,7 +266,37 @@ Protokoll `freigegeben_ohne_xrechnung` mit `regel` und `grund`. Empfänger mit
 DXR- oder Nur-XML-Mitgliedschaft bekommen immer eine XRechnung. Schlüssel in
 `hotel.json`: `xrechnung_karteitypen` (Liste, leer = alle),
 `xrechnung_mindestbetrag` (leer = keine Grenze). Der Filter gehört in diese
-Einstellung, nicht in den Trigger.
+Einstellung, nicht in einen von Hand geänderten Trigger.
+
+**Bedingungen im Trigger:** Im Standard sperrt der Trigger jede Rechnungsmail.
+Drei Einstellungen in `hotel.json` (alle Standard aus) lassen schon den Trigger
+Mails durchlassen:
+
+| Schlüssel | Wirkung | Empfehlung |
+|---|---|---|
+| `trigger_karteitypen_pruefen` | Gesperrt wird nur, wenn eine Kartei der Rechnung (`ZINV_XCMS_ID`, `ZWIN_INVOICE_TO_XCMS_ID`) einen Typ aus `xrechnung_karteitypen` hat (`XCCA_INTERNALCATEGORY`), keinen Typ hat oder die DXR- bzw. Nur-XML-Mitgliedschaft. | ein, wenn Karteitypen gewählt sind |
+| `trigger_ohne_steuer_durchlassen` | Nicht gesperrt, wenn die Steuerbuchungen (`ZPOS_CDT = 2`) zusammen 0 ergeben. | aus |
+| `trigger_umsatz_ohne_steuer_durchlassen` | Nicht gesperrt, wenn eine Umsatzbuchung (`ZPOS_CDT = 1`) keine Steuerbuchung hat. | aus |
+
+Die Rechnung liest der Trigger über die benannte Gruppe des Musters aus Betreff
+bzw. Dateiname (doppelte Rechnungsnummer: höchste `ZINV_ID`). Rechnung nicht
+gefunden oder Fehler in einer Abfrage: Die Mail wird gesperrt, Slim entscheidet.
+Ohne Muster mit benannter Gruppe bleibt es beim Trigger ohne Filter.
+Durchgelassene Mails sieht Slim nicht, sie stehen nicht im Protokoll.
+
+**Trigger schreiben:** Ändert das Speichern der Einstellungen den Trigger-Text,
+schreibt Slim ihn sofort (`trigger_sql.trigger_abgleichen`); von Hand geht es
+über `POST /api/trigger-schreiben` (`{"ueberschreiben": false}`, Rolle
+„verwalten“) bzw. den Knopf in der Warnung. Ablauf in
+`trigger_state.write_trigger`: Probe-Übersetzung als ausgeschalteter Trigger
+`WMAI_XRECHNUNG_PRUEF` (wird sofort wieder entfernt), dann `CREATE OR REPLACE`
+des echten Triggers; aktiv/inaktiv bleibt erhalten. Ist der echte Trigger danach
+fehlerhaft, wird der alte wiederhergestellt. Der alte Stand liegt in
+`data/trigger_sicherung/`, das Protokoll schreibt `trigger_geschrieben` bzw.
+`trigger_schreiben_fehler`. Nötiges Recht: `CREATE TRIGGER`, bei fremdem
+Tabellenbesitzer `CREATE ANY TRIGGER`. Ein von Hand angepasster Trigger wird
+nur mit `ueberschreiben: true` ersetzt. `GET /api/trigger-pruefung` liefert die
+Gegenüberstellung als `unterschiede`.
 
 **Angepasster Trigger:** Slim liest den Trigger `WMAI_XRECHNUNG_BLOCK` aus
 Suite8 (`GET /api/trigger-pruefung`, nur SELECT) und warnt oben auf
@@ -389,8 +423,15 @@ und macht weiter.
 
 Heißt meist: Der Oracle-Benutzer hat keine `INSERT`-Rechte auf die
 Tabelle `WUSS`. Der Assistent zeigt in diesem Fall das passende
-`INSERT`-SQL – das kann der DBA zusammen mit dem Trigger-SQL aus
-Schritt 6 ausführen.
+`INSERT`-SQL für den DBA.
+
+### „Der Trigger wurde nicht angelegt“ in Schritt 6
+
+Heißt meist: Dem Oracle-Benutzer fehlt das Recht `CREATE TRIGGER` (bei
+fremdem Tabellenbesitzer `CREATE ANY TRIGGER`). Der Assistent nennt den
+passenden `GRANT` und zeigt den Befehl, mit dem der DBA den Trigger selbst
+anlegen kann. Die Auswahl ist gespeichert; später genügt unter
+Konfiguration → XRechnung der Knopf „Trigger jetzt nach Suite8 schreiben“.
 
 ### Passwort des Verwalters vergessen
 
