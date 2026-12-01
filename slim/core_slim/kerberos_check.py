@@ -13,12 +13,19 @@ Anmeldung:
      Passwort. Nur mit dem richtigen Passwort stellt der Domänencontroller ein
      Ticket aus.
   3. Der mit dem Benutzerschlüssel verschlüsselte Teil der Antwort wird
-     entschlüsselt. Das gelingt nur, wenn auch die Gegenstelle den Schlüssel
-     kennt - ein fremder Rechner kann sich so nicht als Domänencontroller
-     ausgeben.
+     entschlüsselt und muss zur Anfrage gehören (Zufallszahl der Anfrage).
 
 Das Passwort geht dabei nie über das Netz. Die Uhr des Slim-Rechners spielt
 keine Rolle, der Zeitstempel nimmt die Uhrzeit des Domänencontrollers.
+
+GRENZE: Slim hat kein eigenes Konto in der Domäne und kann deshalb nicht
+beweisen, dass die Gegenstelle der echte Domänencontroller ist. Wer im Netz
+die Antworten des Domänencontrollers fälschen kann (umgeleitete Adresse,
+gefälschter Name), kann sich mit einem selbst gewählten Passwort anmelden.
+Schritt 3 schützt nur davor, dass eine Gegenstelle ohne Kenntnis des
+eingegebenen Passworts "ja" sagt. Denselben Schwachpunkt haben NTLM ohne
+Signatur und LDAPS ohne Zertifikatsprüfung; nur LDAPS mit geprüftem Zertifikat
+hat ihn nicht.
 
 Verschlüsselungen: AES256 und AES128 (RFC 3962), ersatzweise RC4-HMAC
 (RFC 4757) für alte Konten ohne AES-Schlüssel.
@@ -37,6 +44,7 @@ AES256, AES128, RC4 = 18, 17, 23
 ETYPES = (AES256, AES128, RC4)
 _KEYLEN = {AES256: 32, AES128: 16}
 _TILL = "20370913024805Z"
+MAX_ITERATIONEN = 1_000_000      # mehr verlangt kein Domänencontroller; schützt vor absichtlich teuren Antworten
 
 # Fehlercodes des Domänencontrollers (RFC 4120, 7.5.9)
 FEHLER_FALSCH = {
@@ -231,20 +239,26 @@ def _name(art: int, *teile: str) -> bytes:
     return _seq(_ctx(0, _int(art)), _ctx(1, _seq(*[_gstr(t) for t in teile])))
 
 
-def as_req(realm: str, benutzer: str, etypes: tuple, padata: bytes = b"") -> bytes:
+def as_req(realm: str, benutzer: str, etypes: tuple, padata: bytes = b"", nonce: Optional[int] = None) -> bytes:
+    if nonce is None:
+        nonce = neue_nonce()
     body = _seq(
         _ctx(0, _tlv(0x03, b"\x00" + bytes(4))),                      # kdc-options: keine
         _ctx(1, _name(1, benutzer)),
         _ctx(2, _gstr(realm)),
         _ctx(3, _name(2, "krbtgt", realm)),
         _ctx(5, _tlv(0x18, _TILL.encode())),
-        _ctx(7, _int(int.from_bytes(os.urandom(4), "big") >> 1)),
+        _ctx(7, _int(nonce)),
         _ctx(8, _seq(*[_int(e) for e in etypes])),
     )
     teile = [_ctx(1, _int(5)), _ctx(2, _int(10))]
     if padata:
         teile.append(_ctx(3, _seq(padata)))
     return _tlv(0x6A, _seq(*teile, _ctx(4, body)))
+
+
+def neue_nonce() -> int:
+    return int.from_bytes(os.urandom(4), "big") >> 1
 
 
 def pa_zeitstempel(etype: int, key: bytes, zeit: str, mikro: int) -> bytes:
@@ -274,7 +288,9 @@ def _antwort(d: bytes) -> dict:
                             "etype": _zahl(e[0]),
                             "salz": e[1].decode("utf-8") if 1 in e else None,
                             "iterationen": int.from_bytes(e[2], "big") if 2 in e and len(e[2]) == 4 else 4096})
-            except (KeyError, KerberosFehler):
+                        if not 1 <= out["angebote"][-1]["iterationen"] <= MAX_ITERATIONEN:
+                            raise KerberosFehler("Der Domänencontroller verlangt eine unzulässige Schlüsselableitung")
+            except KeyError:
                 pass
         return out
     if tag == 0x6B:                                                    # AS-REP
@@ -304,12 +320,23 @@ def _genau(s: socket.socket, n: int) -> bytes:
     return out
 
 
-def _ticket_echt(antwort: dict, passwort: str, salz: str, iterationen: int) -> bool:
+def _ticket_echt(antwort: dict, passwort: str, salz: str, iterationen: int, nonce: int) -> bool:
+    """Der verschlüsselte Teil der Antwort lässt sich mit dem Schlüssel aus dem
+    Passwort öffnen und trägt die Zufallszahl dieser Anfrage."""
     if antwort["etype"] not in ETYPES:
         return False
     key = schluessel(antwort["etype"], passwort, salz, iterationen)
     verwendung = 8 if antwort["etype"] == RC4 else 3
-    return entschluesseln(antwort["etype"], key, verwendung, antwort["chiffrat"]) is not None
+    klar = entschluesseln(antwort["etype"], key, verwendung, antwort["chiffrat"])
+    if klar is None:
+        return False
+    try:
+        tag, inhalt, _ = _lies(klar)                       # EncASRepPart (Windows: EncTGSRepPart)
+        if tag not in (0x79, 0x7A):
+            return False
+        return _zahl(_felder(_lies(inhalt)[1])[2]) == nonce
+    except (KerberosFehler, KeyError):
+        return False
 
 
 def pruefe(host: str, port: int, domain: str, benutzer: str, passwort: str, timeout: float = 8.0) -> tuple:
@@ -317,11 +344,12 @@ def pruefe(host: str, port: int, domain: str, benutzer: str, passwort: str, time
     realm = domain.upper()
     standardsalz = realm + benutzer
     try:
-        a = _antwort(_senden(host, port, as_req(realm, benutzer, ETYPES), timeout))
+        nonce = neue_nonce()
+        a = _antwort(_senden(host, port, as_req(realm, benutzer, ETYPES, nonce=nonce), timeout))
         if a["art"] == "ticket":
             # Konto ohne Vorab-Anmeldung: Das Ticket kommt sofort, das Passwort
             # zeigt sich erst beim Entschlüsseln.
-            return ("ok", "") if _ticket_echt(a, passwort, standardsalz, 4096) else ("falsch", "Passwort falsch")
+            return ("ok", "") if _ticket_echt(a, passwort, standardsalz, 4096, nonce) else ("falsch", "Passwort falsch")
         if a["code"] != 25:
             return _fehlercode(a["code"])
         angebot = next((x for x in a["angebote"] if x["etype"] in ETYPES), None)
@@ -330,11 +358,12 @@ def pruefe(host: str, port: int, domain: str, benutzer: str, passwort: str, time
         salz = angebot["salz"] if angebot["salz"] is not None else standardsalz
         key = schluessel(angebot["etype"], passwort, salz, angebot["iterationen"])
         pa = pa_zeitstempel(angebot["etype"], key, a["zeit"], a["mikro"])
-        b = _antwort(_senden(host, port, as_req(realm, benutzer, (angebot["etype"],), pa), timeout))
+        nonce = neue_nonce()
+        b = _antwort(_senden(host, port, as_req(realm, benutzer, (angebot["etype"],), pa, nonce), timeout))
         if b["art"] == "fehler":
             return _fehlercode(b["code"])
-        if not _ticket_echt(b, passwort, salz, angebot["iterationen"]):
-            return "fehler", "Die Antwort passt nicht zum Passwort; die Gegenstelle ist kein Domänencontroller dieser Domäne"
+        if not _ticket_echt(b, passwort, salz, angebot["iterationen"], nonce):
+            return "fehler", "Die Antwort des Domänencontrollers passt nicht zu Passwort und Anfrage"
         return "ok", ""
     except KerberosFehler as e:
         return "fehler", str(e)

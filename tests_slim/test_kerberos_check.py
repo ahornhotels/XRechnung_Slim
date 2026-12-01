@@ -79,6 +79,7 @@ class Kdc:
                  ohne_vorab=False, fehler=None, fremd=False):
         self.benutzer, self.passwort, self.etype, self.salz = benutzer, passwort, etype, salz
         self.ohne_vorab, self.fehler, self.fremd = ohne_vorab, fehler, fremd
+        self.alte_nonce, self.iterationen = None, None
         self.anfragen = 0
         self.sock = socket.socket()
         self.sock.bind(("127.0.0.1", 0))
@@ -111,9 +112,11 @@ class Kdc:
             teile.append(k._ctx(12, k._tlv(0x04, edata)))
         return k._tlv(0x7E, k._seq(*teile))
 
-    def _ticket(self):
+    def _ticket(self, nonce):
         key = k.schluessel(self.etype, "ganz anderes", self.salz) if self.fremd else self._key()
-        chiffrat = k.verschluesseln(self.etype, key, 8 if self.etype == k.RC4 else 3, b"EncASRepPart")
+        teil = k._tlv(0x79, k._seq(k._ctx(0, k._seq()), k._ctx(1, k._seq()),
+                                   k._ctx(2, k._int(self.alte_nonce if self.alte_nonce is not None else nonce))))
+        chiffrat = k.verschluesseln(self.etype, key, 8 if self.etype == k.RC4 else 3, teil)
         enc = k._seq(k._ctx(0, k._int(self.etype)), k._ctx(1, k._int(2)), k._ctx(2, k._tlv(0x04, chiffrat)))
         return k._tlv(0x6B, k._seq(k._ctx(0, k._int(5)), k._ctx(1, k._int(11)), k._ctx(3, k._gstr("HAUS.LOCAL")),
                                     k._ctx(4, k._name(1, self.benutzer)), k._ctx(5, k._seq()), k._ctx(6, enc)))
@@ -125,15 +128,19 @@ class Kdc:
         f = k._felder(k._lies(inhalt)[1])
         body = k._felder(f[4])
         name = k._kinder(k._felder(body[1])[1])[0][1].decode()
+        nonce = k._zahl(body[7])
         assert body[2] == b"HAUS.LOCAL"
         if self.fehler:
             return self._fehler(self.fehler)
         if name.upper() != self.benutzer.upper():
             return self._fehler(6)
         if self.ohne_vorab:
-            return self._ticket()
+            return self._ticket(nonce)
         if 3 not in f:
             info = k._seq(k._seq(k._ctx(0, k._int(self.etype)), k._ctx(1, k._gstr(self.salz))))
+            if self.iterationen:
+                info = k._seq(k._seq(k._ctx(0, k._int(self.etype)), k._ctx(1, k._gstr(self.salz)),
+                                     k._ctx(2, k._tlv(0x04, self.iterationen.to_bytes(4, "big")))))
             if self.etype == k.RC4:
                 info = k._seq(k._seq(k._ctx(0, k._int(self.etype))))
             return self._fehler(25, k._seq(k._seq(k._ctx(1, k._int(19)), k._ctx(2, k._tlv(0x04, info)))))
@@ -145,7 +152,7 @@ class Kdc:
             return self._fehler(24)
         zeit = k._felder(k._lies(klar)[1])
         assert zeit[0] == b"20261201101500Z" and k._zahl(zeit[1]) == 123456       # Uhrzeit des Servers
-        return self._ticket()
+        return self._ticket(nonce)
 
 
 def _pruefe(kdc, benutzer="ACC13", passwort="Sommer2026!"):
@@ -179,9 +186,25 @@ def test_technische_fehler():
     assert _pruefe(Kdc(fehler=99))[0] == "fehler"
 
 
-def test_fremde_gegenstelle_die_jedes_passwort_annimmt_wird_erkannt():
+def test_gegenstelle_die_das_eingegebene_passwort_nicht_kennt_wird_abgelehnt():
     status, grund = _pruefe(Kdc(fremd=True))
-    assert status == "fehler" and "kein Domänencontroller" in grund
+    assert status == "fehler" and "passt nicht" in grund
+
+
+def test_antwort_muss_zur_anfrage_gehoeren():
+    kdc = Kdc()
+    kdc.alte_nonce = 4711                                 # wieder eingespielte alte Antwort
+    assert _pruefe(kdc)[0] == "fehler"
+
+
+def test_absichtlich_teure_schluesselableitung_wird_abgelehnt():
+    kdc = Kdc()
+    kdc.iterationen = 0x7FFFFFFF
+    status, grund = _pruefe(kdc)
+    assert status == "fehler" and "unzulässige" in grund and kdc.anfragen == 1
+    kdc2 = Kdc()
+    kdc2.iterationen = 4096
+    assert _pruefe(kdc2)[0] == "ok"
 
 
 def test_konto_ohne_vorab_anmeldung():

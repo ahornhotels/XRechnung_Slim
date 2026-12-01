@@ -165,8 +165,7 @@ erreichen. Das Passwort wird nicht gespeichert.</p>
 <li><b>Kerberos (Port 88)</b> – dasselbe Verfahren, mit dem sich Windows an
 der Domäne anmeldet. Braucht kein Zertifikat und funktioniert auch, wenn die
 Domäne signierte LDAP-Verbindungen verlangt. Das Passwort geht nicht über das
-Netz, und Slim erkennt, wenn die Gegenstelle kein echter Domänencontroller
-ist. Unter „Domäne“ muss der volle Name stehen (haus.local), kein Kurzname.
+Netz. Unter „Domäne“ muss der volle Name stehen (haus.local), kein Kurzname.
 <b>Empfohlen, wenn der Domänencontroller kein Zertifikat hat.</b></li>
 <li><b>LDAPS (Port 636)</b> – die Verbindung ist verschlüsselt. Der
 Domänencontroller braucht dafür ein Zertifikat. Bricht „Verbindung testen“
@@ -177,6 +176,12 @@ verschlüsselt und nicht gegen Umleiten geschützt. Nur in einem internen Netz
 verwenden. Verlangt die Domäne signierte LDAP-Verbindungen, lehnt sie dieses
 Verfahren ab; die Anmeldung meldet das dann.</li>
 </ul>
+<p><b>Sicherheit:</b> Nur LDAPS mit Zertifikatsprüfung beweist, dass Slim
+wirklich mit dem Domänencontroller spricht. Bei Kerberos und NTLM könnte
+jemand, der im Netz die Antworten des Domänencontrollers fälschen kann, sich
+mit einem selbst gewählten Passwort anmelden. Beide Verfahren deshalb nur in
+einem internen, vertrauenswürdigen Netz verwenden und die Verwalter-Rolle
+sparsam vergeben.</p>
 <h3>Wer darf sich anmelden?</h3>
 <p>Eingetragen wird der <b>Anfang des Benutzernamens</b>. „ACC“ lässt ACC,
 ACC1, ACC13 … zu (nach dem Anfang dürfen nur Ziffern folgen), nicht aber

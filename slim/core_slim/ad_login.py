@@ -9,7 +9,8 @@ wird nirgends gespeichert. Drei Verfahren (ad_verfahren):
 
   kerberos - über Port 88, wie eine Windows-Anmeldung (kerberos_check.py).
           Braucht kein Zertifikat und kein LDAP; das Passwort geht nicht über
-          das Netz, und Slim erkennt eine fremde Gegenstelle.
+          das Netz. Wie bei NTLM kann Slim die Echtheit des Domänencontrollers
+          nicht beweisen (siehe kerberos_check.py, GRENZE).
 
   ldaps - verschlüsselt über Port 636; der Domänencontroller braucht dafür ein
           Zertifikat.
