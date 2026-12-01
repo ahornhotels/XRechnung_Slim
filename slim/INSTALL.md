@@ -103,7 +103,10 @@ von selbst. Protokoll: `auto_update`, `auto_update_fehler`,
 mit Windows-Benutzern (Active Directory)“. Der Slim-Rechner muss nicht in der
 Domäne sein. Verfahren „LDAPS“: Domänencontroller über Port 636, Slim muss
 dessen Zertifikat vertrauen (Stammzertifikat in Windows importieren oder als
-PEM-Datei eintragen). Verfahren „NTLM über Port 389“: für Domänencontroller
+PEM-Datei eintragen). Verfahren „Kerberos“ (Port 88): wie eine
+Windows-Anmeldung, ohne Zertifikat, auch wenn die Domäne signierte
+LDAP-Verbindungen verlangt; voller Domänenname nötig. Verfahren „NTLM über
+Port 389“: für Domänencontroller
 ohne Zertifikat; das Passwort geht nicht über das Netz, die Verbindung ist
 aber unverschlüsselt (nur internes Netz) und scheitert, wenn die Domäne
 signierte LDAP-Verbindungen verlangt. Wer sich anmelden darf, bestimmen Namensanfänge:

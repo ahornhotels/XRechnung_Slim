@@ -162,6 +162,11 @@ Windows. Slim fragt dazu den Domänencontroller. Der Slim-Rechner muss
 erreichen. Das Passwort wird nicht gespeichert.</p>
 <h3>Verfahren</h3>
 <ul>
+<li><b>Kerberos (Port 88)</b> – dasselbe Verfahren, mit dem sich Windows an
+der Domäne anmeldet. Braucht kein Zertifikat und funktioniert auch, wenn die
+Domäne signierte LDAP-Verbindungen verlangt. Das Passwort geht nicht über das
+Netz. Unter „Domäne“ muss der volle Name stehen (haus.local), kein Kurzname.
+<b>Empfohlen, wenn der Domänencontroller kein Zertifikat hat.</b></li>
 <li><b>LDAPS (Port 636)</b> – die Verbindung ist verschlüsselt. Der
 Domänencontroller braucht dafür ein Zertifikat. Bricht „Verbindung testen“
 mit „Verbindung abgebrochen“ ab, hat er keines.</li>
@@ -171,6 +176,12 @@ verschlüsselt und nicht gegen Umleiten geschützt. Nur in einem internen Netz
 verwenden. Verlangt die Domäne signierte LDAP-Verbindungen, lehnt sie dieses
 Verfahren ab; die Anmeldung meldet das dann.</li>
 </ul>
+<p><b>Sicherheit:</b> Nur LDAPS mit Zertifikatsprüfung beweist, dass Slim
+wirklich mit dem Domänencontroller spricht. Bei Kerberos und NTLM könnte
+jemand, der im Netz die Antworten des Domänencontrollers fälschen kann, sich
+mit einem selbst gewählten Passwort anmelden. Beide Verfahren deshalb nur in
+einem internen, vertrauenswürdigen Netz verwenden und die Verwalter-Rolle
+sparsam vergeben.</p>
 <h3>Wer darf sich anmelden?</h3>
 <p>Eingetragen wird der <b>Anfang des Benutzernamens</b>. „ACC“ lässt ACC,
 ACC1, ACC13 … zu (nach dem Anfang dürfen nur Ziffern folgen), nicht aber
@@ -520,10 +531,10 @@ SECTIONS: tuple[Section, ...] = (
         Setting("ad_enabled", A, "Anmeldung über Active Directory", "Ein: Die unten freigegebenen Benutzer melden sich mit ihrem Windows-Namen und -Passwort an. Lokal bleibt dann nur der Verwalter.", type="bool", default=False, info=_INFO_AD),
         Setting("ad_namen_ansehen", A, "Dürfen ansehen", "Anfänge der Benutzernamen, die sich anmelden dürfen, mit Komma getrennt. Beispiel: ACC, RES – dann dürfen ACC13 und RES2 hinein, FO7 nicht.", type="list", default=[], check=_ad_namen),
         Setting("ad_namen_verwalten", A, "Dürfen verwalten", "Anfänge der Benutzernamen, die zusätzlich Einstellungen ändern dürfen. Beispiel: GM. Leer = kein AD-Benutzer verwaltet.", type="list", default=[], check=_ad_namen),
-        Setting("ad_verfahren", A, "Verfahren", "LDAPS: verschlüsselt über Port 636, der Domänencontroller braucht ein Zertifikat. NTLM: über Port 389 für Domänencontroller ohne Zertifikat; das Passwort geht nicht über das Netz, die Verbindung ist aber unverschlüsselt – nur im internen Netz.", type="select", choices=("ldaps", "ntlm"), labels=(("ldaps", "LDAPS (Port 636, verschlüsselt)"), ("ntlm", "NTLM über Port 389 (ohne Zertifikat)")), default="ldaps"),
+        Setting("ad_verfahren", A, "Verfahren", "LDAPS: verschlüsselt über Port 636, der Domänencontroller braucht ein Zertifikat. Kerberos: über Port 88 wie eine Windows-Anmeldung, ohne Zertifikat, auch wenn die Domäne signierte LDAP-Verbindungen verlangt. NTLM: über Port 389 für Domänencontroller ohne Zertifikat; das Passwort geht nicht über das Netz, die Verbindung ist aber unverschlüsselt – nur im internen Netz.", type="select", choices=("ldaps", "kerberos", "ntlm"), labels=(("ldaps", "LDAPS (Port 636, verschlüsselt)"), ("kerberos", "Kerberos (Port 88, ohne Zertifikat)"), ("ntlm", "NTLM über Port 389 (ohne Zertifikat)")), default="ldaps"),
         Setting("ad_server", A, "Domänencontroller", "Rechnername, z. B. dc1.haus.local (bei LDAPS so, wie er im Zertifikat steht). Mehrere mit Komma: Der nächste wird versucht, wenn einer nicht antwortet.", type="list", default=[], check=_ad_server),
-        Setting("ad_domain", A, "Domäne", "Name der Domäne, z. B. haus.local. Bei NTLM geht auch der Kurzname (z. B. HAUS), falls die Anmeldung mit dem langen Namen scheitert.", default="", check=_ad_domain),
-        Setting("ad_port", A, "Port", "0 = Standard des Verfahrens (636 bei LDAPS, 389 bei NTLM).", type="int", minimum=0, maximum=65535, default=0),
+        Setting("ad_domain", A, "Domäne", "Voller Name der Domäne, z. B. haus.local. Nur bei NTLM geht auch der Kurzname (z. B. HAUS), falls die Anmeldung mit dem langen Namen scheitert.", default="", check=_ad_domain),
+        Setting("ad_port", A, "Port", "0 = Standard des Verfahrens (636 bei LDAPS, 88 bei Kerberos, 389 bei NTLM).", type="int", minimum=0, maximum=65535, default=0),
         Setting("ad_cert_pruefen", A, "Zertifikat prüfen", "Nur LDAPS. Ein (empfohlen): Slim prüft, dass es wirklich mit dem Domänencontroller spricht. Aus: Die Verbindung bleibt verschlüsselt, aber ein fremder Rechner im Netz könnte sich als Domänencontroller ausgeben und Passwörter mitlesen.", type="bool", default=True),
         Setting("ad_ca_datei", A, "Stammzertifikat (Datei)", "Nur LDAPS. Pfad zur Datei mit dem Stammzertifikat der Domäne (PEM). Leer = Zertifikatsspeicher von Windows.", default="", check=_datei),
     ), page="system"),

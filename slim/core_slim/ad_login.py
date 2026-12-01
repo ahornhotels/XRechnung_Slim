@@ -5,7 +5,12 @@ Anmeldung mit Active-Directory-Benutzern (nur Kanal AHORN).
 
 Der Rechner muss nicht in der Domäne sein: Slim meldet sich mit Benutzername
 und Passwort am Domänencontroller an. Gelingt das, stimmt das Passwort. Es
-wird nirgends gespeichert. Zwei Verfahren (ad_verfahren):
+wird nirgends gespeichert. Drei Verfahren (ad_verfahren):
+
+  kerberos - über Port 88, wie eine Windows-Anmeldung (kerberos_check.py).
+          Braucht kein Zertifikat und kein LDAP; das Passwort geht nicht über
+          das Netz. Wie bei NTLM kann Slim die Echtheit des Domänencontrollers
+          nicht beweisen (siehe kerberos_check.py, GRENZE).
 
   ldaps - verschlüsselt über Port 636; der Domänencontroller braucht dafür ein
           Zertifikat.
@@ -35,6 +40,7 @@ from core.config_loader import load_app_settings
 
 logger = logging.getLogger(__name__)
 
+PORTS = {"ldaps": 636, "ntlm": 389, "kerberos": 88}
 NAME_RE = re.compile(r"[A-Za-z0-9._-]{1,32}")
 HOST_RE = re.compile(r"[A-Za-z0-9]([A-Za-z0-9.-]{0,251}[A-Za-z0-9])?")
 
@@ -47,14 +53,16 @@ def _liste(wert) -> list:
 def einstellungen(roh: Optional[dict] = None) -> dict:
     """Die AD-Einstellungen in fester Form (fehlende Werte = Vorgabe)."""
     a = load_app_settings() if roh is None else roh
-    verfahren = "ntlm" if str(a.get("ad_verfahren") or "").strip().lower() == "ntlm" else "ldaps"
-    standard = 389 if verfahren == "ntlm" else 636
+    verfahren = str(a.get("ad_verfahren") or "").strip().lower()
+    if verfahren not in PORTS:
+        verfahren = "ldaps"
+    standard = PORTS[verfahren]
     try:
         port = int(a.get("ad_port") or 0) or standard
     except (TypeError, ValueError):
         port = standard
-    if verfahren == "ntlm" and port == 636:
-        port = 389          # 636 ist der verschluesselte Port, dort antwortet NTLM ohne TLS nie
+    if port in PORTS.values():
+        port = standard     # der Standardport eines anderen Verfahrens ist nie gemeint
     return {
         "aktiv": a.get("ad_enabled") is True,
         "verfahren": verfahren,
@@ -135,8 +143,8 @@ def _klartext(host: str, fehler: Exception, cfg: dict) -> str:
     text = str(fehler)
     if cfg["verfahren"] == "ldaps" and ("10054" in text or "session terminated" in text or "EOF occurred" in text):
         return (f"{host}: Der Domänencontroller hat die verschlüsselte Verbindung abgebrochen. Meist hat er kein "
-                "Zertifikat für LDAPS. Abhilfe: Zertifikat auf dem Domänencontroller einrichten oder das "
-                "Verfahren „NTLM über Port 389“ wählen.")
+                "Zertifikat für LDAPS. Abhilfe: Verfahren „Kerberos“ wählen (braucht kein Zertifikat) "
+                "oder ein Zertifikat auf dem Domänencontroller einrichten.")
     if "CERTIFICATE_VERIFY_FAILED" in text:
         return (f"{host}: Dem Zertifikat des Domänencontrollers wird nicht vertraut. Stammzertifikat in Windows "
                 "importieren oder als Datei eintragen.")
@@ -160,6 +168,8 @@ def anmelden(name: str, passwort: str, cfg: dict) -> tuple:
     fehlt = unvollstaendig(cfg)
     if fehlt:
         return "fehler", fehlt
+    if cfg["verfahren"] == "kerberos":
+        return _kerberos(name, passwort, cfg)
     try:
         from ldap3 import NTLM, SIMPLE, Connection
         from ldap3.core.exceptions import LDAPException
@@ -184,13 +194,52 @@ def anmelden(name: str, passwort: str, cfg: dict) -> tuple:
                 return "falsch", str(ergebnis.get("message") or "")[:200]
             if art == "strongerAuthRequired":
                 return "fehler", (f"{host}: Die Domäne verlangt signierte oder verschlüsselte LDAP-Verbindungen und "
-                                  "lehnt dieses Verfahren ab. Abhilfe: Zertifikat auf dem Domänencontroller und "
-                                  "Verfahren „LDAPS“.")
+                                  "lehnt dieses Verfahren ab. Abhilfe: Verfahren „Kerberos“ wählen.")
             grund = (f"{host}: {art or conn.last_error or 'keine Antwort auf die Anmeldung'} "
                      f"{ergebnis.get('message') or ''}").strip()[:300]
         except (LDAPException, OSError, ssl.SSLError) as e:
             grund = _klartext(host, e, cfg)
     return "fehler", grund
+
+
+_KERBEROS_DOMAIN = ("Für Kerberos bitte den vollen Domänennamen eintragen (z. B. haus.local), "
+                    "nicht den Kurznamen.")
+
+
+def _kerberos(name: str, passwort: str, cfg: dict) -> tuple:
+    from slim.core_slim import kerberos_check
+    if "." not in cfg["domain"]:
+        return "fehler", _KERBEROS_DOMAIN
+    grund = ""
+    for host in cfg["server"]:
+        try:
+            status, text = kerberos_check.pruefe(host, cfg["port"], cfg["domain"], name, passwort)
+        except OSError as e:
+            grund = _klartext(host, e, cfg)
+            continue
+        if status != "fehler":
+            return status, text
+        grund = f"{host}: {text}"[:300]
+    return "fehler", grund
+
+
+def _kerberos_testen(cfg: dict) -> dict:
+    from slim.core_slim import kerberos_check
+    if "." not in cfg["domain"]:
+        return {"ok": False, "error": _KERBEROS_DOMAIN}
+    ergebnisse, alle_ok = [], True
+    for host in cfg["server"]:
+        try:
+            ok, text = kerberos_check.erreichbar(host, cfg["port"], cfg["domain"])
+            ergebnisse.append(f"{host}: {text}")
+        except OSError as e:
+            ok = False
+            ergebnisse.append(_klartext(host, e, cfg))
+        alle_ok = alle_ok and ok
+    out = {"ok": alle_ok, "server": ergebnisse}
+    if not alle_ok:
+        out["error"] = "; ".join(ergebnisse)
+    return out
 
 
 def verbindung_testen(cfg: dict) -> dict:
@@ -199,6 +248,8 @@ def verbindung_testen(cfg: dict) -> dict:
     fehlt = unvollstaendig(cfg)
     if fehlt:
         return {"ok": False, "error": fehlt}
+    if cfg["verfahren"] == "kerberos":
+        return _kerberos_testen(cfg)
     try:
         from ldap3 import Connection
         from ldap3.core.exceptions import LDAPException
