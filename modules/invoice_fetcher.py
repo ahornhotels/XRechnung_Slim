@@ -180,6 +180,34 @@ def _buyer_reference_aus_freitext(cur, zinv_id: int, aktiv: list[int]) -> Option
     return None
 
 
+# --- USt-IdNr. des Rechnungsempfaengers (BT-48) aus der Mitgliedschaft VAT ---
+# Gepflegt wie die Leitweg-ID (DXR): Mitgliedschaftstyp mit Kurzbezeichnung
+# VAT am Profil des Rechnungsempfaengers, die Nummer ist die USt-IdNr.
+# Eigene Abfrage statt invoice_header.sql, siehe _BT10_SQL.
+_BT48_SQL = """
+select max(xmnr_value)
+  from zinv, zwin, xmnr, xmty
+ where zinv_id = :zinv_id
+   and zinv_zwin_id = zwin_id
+   and xmnr_xmty_id = xmty_id
+   and upper(xmty_shortdesc) = upper(:code)
+   and xmnr_xcms_id = nvl(zwin_invoice_to_xcms_id, zinv_xcms_id)
+"""
+
+
+def _kaeufer_ustid(cur, zinv_id: int) -> Optional[str]:
+    """BT-48. Der Wert wird nur am Rand getrimmt und sonst so uebernommen, wie
+    er in Suite8 steht; ein falsch gepflegter Wert wird vom invoice_validator
+    gemeldet, nicht berichtigt. Keine Mitgliedschaft oder Datenbankfehler: None."""
+    try:
+        cur.execute(_BT48_SQL, {"zinv_id": zinv_id, "code": "VAT"})
+        row = cur.fetchone()
+    except Exception as e:
+        logger.warning("BT-48 (Mitgliedschaft VAT) nicht lesbar (zinv_id=%s): %s", zinv_id, e)
+        return None
+    return (str(row[0] or "").strip() or None) if row else None
+
+
 # --- Bestellnummer des Kaeufers (BT-13) aus einem waehlbaren Suite8-Feld -----
 # Der Installer waehlt unter Konfiguration XRechnung -> Bestellnummer (BT-13)
 # ein Feld der Reservierung (YRES) oder ihrer Zusatzfelder (YRCF), z. B. die
@@ -546,6 +574,9 @@ def fetch_invoice(zinv_id: int) -> Optional[dict]:
         ref = _buyer_reference_aus_freitext(cur, zinv_id, _bt10_freitexte())
         if ref:
             header["buyerreference"] = ref
+
+        # BT-48: USt-IdNr. des Rechnungsempfaengers aus der Mitgliedschaft VAT
+        header["customercompanyid"] = _kaeufer_ustid(cur, zinv_id)
 
         # BT-13: Bestellnummer aus dem gewaehlten Reservierungsfeld
         feld = _bt13_feld()

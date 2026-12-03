@@ -8,6 +8,7 @@ Severity:
   'error'   - blockiert XRechnung-Versand (in Queue)
   'warning' - sollte ergaenzt werden, blockiert aber nicht (Versand mit Hinweis)
 """
+import re
 from typing import Any
 
 
@@ -35,6 +36,11 @@ REQUIRED_HEADER_FIELDS: dict[str, tuple[str, str]] = {
 }
 
 
+# BT-48 ist freiwillig. Ist die Nummer gepflegt, muss sie mit dem Laenderkuerzel
+# beginnen (BR-CO-09) - sonst lehnt die Pruefung beim Empfaenger die Rechnung ab.
+_USTID_RE = re.compile(r"[A-Z]{2}[0-9A-Za-z+*]{2,}")
+
+
 def _is_empty(value: Any) -> bool:
     """True wenn value None, leerer String oder nur Whitespace."""
     if value is None:
@@ -59,6 +65,15 @@ def validate(invoice: dict) -> list[dict]:
     for key, (field, message) in REQUIRED_HEADER_FIELDS.items():
         if _is_empty(header.get(key)):
             issues.append({"field": field, "severity": "error", "message": message})
+
+    ustid = header.get("customercompanyid")
+    if not _is_empty(ustid) and not _USTID_RE.fullmatch(str(ustid)):
+        issues.append({
+            "field": "customer.tax_id", "severity": "error",
+            "message": (f"USt-IdNr. des Rechnungsempfängers „{ustid}“ ist ungültig (Mitgliedschaft VAT am "
+                        "Profil in Suite8). Sie muss mit dem Länderkürzel beginnen und darf keine "
+                        "Leerzeichen enthalten, z. B. DE123456789. Bitte in Suite8 berichtigen."),
+        })
 
     lines = invoice.get("lines") or []
     if not lines:
