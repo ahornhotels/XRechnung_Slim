@@ -182,6 +182,16 @@ UPDATE wmai SET wmai_blocksend=0
 
 mit der Einstellung 4 – nur dass Slim das bei jedem Abruf selbst erledigt.
 
+### USt-IdNr. des Rechnungsempfängers (BT-48)
+
+Freiwillig. Gepflegt wird sie wie die Leitweg-ID über eine Mitgliedschaft:
+In Suite8 einen Mitgliedschaftstyp mit der Kurzbezeichnung **VAT** anlegen
+und am Profil des Rechnungsempfängers als Mitgliedsnummer die USt-IdNr.
+eintragen. Die Nummer muss mit dem Länderkürzel beginnen und darf keine
+Leerzeichen enthalten (z. B. `DE123456789`). Slim übernimmt sie unverändert;
+eine falsch geschriebene Nummer hält die Rechnung mit einer Meldung an.
+Ohne Mitgliedschaft VAT bleibt das Feld weg.
+
 ### Käuferreferenz (BT-10)
 
 Die Käuferreferenz (bei Behörden die Leitweg-ID) kommt in dieser Reihenfolge:

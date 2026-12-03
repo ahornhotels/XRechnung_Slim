@@ -98,6 +98,13 @@
         {% if header.customeraddressline %}<cac:AddressLine><cbc:Line>{{ header.customeraddressline|e }}</cbc:Line></cac:AddressLine>{% endif %}
         <cac:Country><cbc:IdentificationCode>{{ header.customeridentificationcode }}</cbc:IdentificationCode></cac:Country>
       </cac:PostalAddress>
+      {# BT-48: USt-IdNr. des Rechnungsempfaengers (Mitgliedschaft VAT), freiwillig #}
+      {% if header.customercompanyid %}
+      <cac:PartyTaxScheme>
+        <cbc:CompanyID>{{ header.customercompanyid|e }}</cbc:CompanyID>
+        <cac:TaxScheme><cbc:ID>VAT</cbc:ID></cac:TaxScheme>
+      </cac:PartyTaxScheme>
+      {% endif %}
       <cac:PartyLegalEntity>
         {# BT-44 = rechtlicher Name des Rechnungsempfaengers, nie der Gast (der steht in BT-22/BT-70). #}
         <cbc:RegistrationName>{{ header.customername|e }}</cbc:RegistrationName>
