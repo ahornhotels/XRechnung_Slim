@@ -332,9 +332,12 @@ def group_lines(lines: list[dict], merge: bool) -> list[dict]:
     return out + deposits
 
 
-def extend_invoice_period(header: dict, lines: list[dict]) -> None:
-    """BT-73/74 so erweitern, dass alle Positionszeitraeume hineinpassen
-    (PEPPOL-EN16931-R110/R111)."""
+def set_invoice_period(header: dict, lines: list[dict]) -> None:
+    """BT-73/74 = erster bis letzter Buchungstag (ZPOS_POSTDATE) der Leistungen
+    auf der Rechnung. Zahlungen sind keine Positionen und zaehlen nicht. Damit
+    liegen auch alle Positionszeitraeume im Rechnungszeitraum
+    (PEPPOL-EN16931-R110/R111). Ohne Buchungstag bleibt der Aufenthalt
+    (Anreise bis Abreise) aus invoice_header.sql stehen."""
     # Negative Positionen werden zu Abschlaegen (ohne eigenen Zeitraum); ihr
     # Buchungsdatum (z. B. Storno nach Abreise) darf den Zeitraum nicht dehnen.
     # Nur bei einer reinen Gutschrift (alles negativ) zaehlen sie.
@@ -345,6 +348,4 @@ def extend_invoice_period(header: dict, lines: list[dict]) -> None:
     ends = [str(ln["periodend"]) for ln in lines if not _blank(ln.get("periodend"))]
     if not starts or not ends:
         return
-    s0, e0 = header.get("startdate"), header.get("enddate")
-    header["startdate"] = min([str(s0)[:10]] + starts) if not _blank(s0) else min(starts)
-    header["enddate"] = max([str(e0)[:10]] + ends) if not _blank(e0) else max(ends)
+    header["startdate"], header["enddate"] = min(starts)[:10], max(ends)[:10]
