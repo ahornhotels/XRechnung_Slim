@@ -19,7 +19,7 @@ def _gruppe():
     lines += [_b(yres=2, xcms=2, name="Max Beispiel", room="102", day="2026-03-05")]
     inv = _rechnung(ie.group_lines(lines, merge=True))
     inv["header"].update(startdate="2026-03-02", enddate="2026-03-04")
-    ie.extend_invoice_period(inv["header"], inv["lines"])
+    ie.set_invoice_period(inv["header"], inv["lines"])
     return inv
 
 
@@ -92,9 +92,10 @@ def test_gemischte_gutschrift_summe_stimmt():
 
 def test_storno_datum_verlaengert_rechnungszeitraum_nicht():
     h = {"startdate": "2026-03-02", "enddate": "2026-03-04"}
-    lines = ie.group_lines([_b(), _b(gross=-107.0, net=-100.0, qty=-1, unit=107.0, day="2026-03-10")], merge=True)
-    ie.extend_invoice_period(h, lines)
-    assert h["enddate"] == "2026-03-04"
+    lines = ie.group_lines([_b(), _b(day="2026-03-03"),
+                            _b(gross=-107.0, net=-100.0, qty=-1, unit=107.0, day="2026-03-10")], merge=True)
+    ie.set_invoice_period(h, lines)
+    assert (h["startdate"], h["enddate"]) == ("2026-03-02", "2026-03-03")
 
 
 def test_gemischte_gutschrift_steuergruppe_behaelt_vorzeichen():
