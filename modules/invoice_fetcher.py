@@ -208,6 +208,43 @@ def _kaeufer_ustid(cur, zinv_id: int) -> Optional[str]:
     return (str(row[0] or "").strip() or None) if row else None
 
 
+# --- Zahlungen auf der Rechnung (fuer den Text in BT-20) ---------------------
+# Je Buchungstag und Zahlart eine Summe; Stornopaare heben sich dabei auf.
+# Debitor (ZDCO_PAYM_TYPE 2) ist keine Zahlung, sondern der offene Betrag.
+# Auslagen (PAIDOUT 1) sind Positionen. Eigene Abfrage, siehe _BT10_SQL.
+_ZAHLUNGEN_SQL = """
+select to_char(trunc(z.zpos_postdate), 'YYYY-MM-DD'),
+       max(d.zdco_longdesc),
+       sum(round(z.zpos_unitprice * z.zpos_quantity, 2))
+  from zpil p, zpos z, zdco d
+ where p.zpil_zinv_id = :zinv_id
+   and z.zpos_id = p.zpil_zpos_id
+   and d.zdco_id = z.zpos_zdco_id
+   and z.zpos_cdt = 5
+   and nvl(z.zpos_paidout, 0) <> 1
+   and nvl(z.zpos_zall_id, 0) = 0
+   and nvl(z.zpos_hidden, 0) = 0
+   and z.zpos_id = z.zpos_internalsplit_zpos_id
+   and nvl(d.zdco_paym_type, 0) <> 2
+ group by trunc(z.zpos_postdate), z.zpos_zdco_id
+having sum(round(z.zpos_unitprice * z.zpos_quantity, 2)) <> 0
+ order by 1, 2
+"""
+
+
+def _zahlungen(cur, zinv_id: int) -> list[dict]:
+    """Zahlungen der Rechnung als [{datum, zahlart, betrag}]. Bei einem
+    Datenbankfehler leer - dann entfaellt nur der Text in BT-20."""
+    try:
+        cur.execute(_ZAHLUNGEN_SQL, {"zinv_id": zinv_id})
+        rows = cur.fetchall()
+    except Exception as e:
+        logger.warning("BT-20 (Zahlungen) nicht lesbar (zinv_id=%s): %s", zinv_id, e)
+        return []
+    return [{"datum": str(d or "")[:10], "zahlart": str(z or "").strip(), "betrag": f"{float(b or 0):.2f}"}
+            for d, z, b in rows]
+
+
 # --- Bestellnummer des Kaeufers (BT-13) aus einem waehlbaren Suite8-Feld -----
 # Der Installer waehlt unter Konfiguration XRechnung -> Bestellnummer (BT-13)
 # ein Feld der Reservierung (YRES) oder ihrer Zusatzfelder (YRCF), z. B. die
@@ -584,6 +621,8 @@ def fetch_invoice(zinv_id: int) -> Optional[dict]:
             if bestellnummer:
                 header["orderreferenceid"] = bestellnummer
 
+        zahlungen = _zahlungen(cur, zinv_id)
+
         lines = _fetch_lines(cur, zinv_id)
         # 0 % ohne Steuerbuchung nur fuer freigegebene Auslage-Artikel
         invoice_enrich.apply_auslagen_freigabe(lines, _auslagen_artikel())
@@ -673,6 +712,7 @@ def fetch_invoice(zinv_id: int) -> Optional[dict]:
             "lines": lines,
             "tax_breakdown": tax_breakdown,
             "totals": totals,
+            "zahlungen": zahlungen,
             "xml_only": _xml_only_reason(cur, zinv_id),
             "karteityp": xrechnung_filter.karteityp_der_rechnung(cur, zinv_id),
             "kaeuferreferenz_mitglied": _hat_kaeuferreferenz_mitgliedschaft(cur, zinv_id),
