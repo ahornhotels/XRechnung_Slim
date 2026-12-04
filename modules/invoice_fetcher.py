@@ -623,7 +623,7 @@ def fetch_invoice(zinv_id: int) -> Optional[dict]:
         if _guest_info_available():
             invoice_enrich.apply_guest_info({"header": header, "lines": lines},
                                             _gastzeile_template())
-        invoice_enrich.extend_invoice_period(header, lines)
+        invoice_enrich.set_invoice_period(header, lines)
 
         # Waehrung: wenn Suite8 nichts liefert (WUSS.BaseCurrency nicht gepflegt),
         # nimm Default aus config/hotel.json (Default 'EUR'). XRechnung braucht
