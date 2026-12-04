@@ -5,6 +5,7 @@ Rendert XRechnung-XML aus Rohdaten via Jinja2.
 Validiert gegen UBL-XSD (wenn vorhanden) - KoSIT-Validierung erfolgt in separater Modul-Datei.
 """
 from pathlib import Path
+from typing import Optional
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 from lxml import etree
@@ -758,6 +759,52 @@ def _make_positive_for_credit_note(invoice: dict) -> dict:
     return out
 
 
+def _de_betrag(wert: Decimal) -> str:
+    """1234.5 -> '1.234,50'"""
+    return f"{wert:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
+
+
+def zahlungstext(invoice: dict, prepared: dict) -> Optional[str]:
+    """Text fuer BT-20 bei einer vollstaendig beglichenen Rechnung:
+
+      "Rechnung bereits beglichen am 03.12.2026 mit 107,00 EUR Visa sowie am ..."
+      "Rechnung per Vorauszahlung beglichen # <Anzahlungsrechnung> sowie # ..."
+      beides: "Rechnung per Vorauszahlung beglichen # ... sowie am ... mit ..."
+
+    ``invoice`` ist die Rechnung wie gelesen (Anzahlungszeilen, Zahlungen),
+    ``prepared`` die fertig gerechnete (Zahlbetrag, bereits gezahlt). Kein
+    Text, wenn noch etwas offen ist oder die Zahlungen den bezahlten Betrag
+    nicht genau erklaeren (z. B. Rueckzahlung) - lieber nichts als Falsches."""
+    from modules.invoice_fetcher import is_deposit_line
+    header = prepared.get("header") or {}
+    try:
+        payable = Decimal(str(header.get("payableamount") or 0))
+        prepaid = Decimal(str(header.get("prepaidamount") or 0))
+        zahlungen = [(str(z.get("datum") or "")[:10], str(z.get("zahlart") or "").strip(),
+                      Decimal(str(z.get("betrag") or 0))) for z in invoice.get("zahlungen") or []]
+    except (InvalidOperation, ValueError, AttributeError):
+        return None
+    if abs(payable) >= Decimal("0.005"):
+        return None
+    if any(b <= 0 or not z or len(d) != 10 for d, z, b in zahlungen):
+        return None
+    if abs(sum((b for _, _, b in zahlungen), Decimal(0)) - prepaid) > Decimal("0.05"):
+        return None
+    anzahlungen = sorted({(str(ln.get("depositinvoicedate") or "")[:10], str(ln.get("depositinvoicenumber") or "").strip())
+                          for ln in invoice.get("lines") or [] if is_deposit_line(ln)})
+    if any(not nr for _, nr in anzahlungen):
+        return None
+    waehrung = header.get("documentcurrencycode") or "EUR"
+    teile = [f"# {nr}" for _, nr in anzahlungen]
+    for d, z, b in zahlungen:
+        j, m, t = d.split("-")
+        teile.append(f"am {t}.{m}.{j} mit {_de_betrag(b)} {waehrung} {z}")
+    if not teile:
+        return None
+    anfang = "Rechnung per Vorauszahlung beglichen " if anzahlungen else "Rechnung bereits beglichen "
+    return anfang + " sowie ".join(teile)
+
+
 def render(invoice: dict, version: str = "3.0") -> bytes:
     """Rendert Invoice-Dict zu XML-Bytes (UTF-8). Waehlt automatisch
     zwischen Invoice- und CreditNote-Template basierend auf is_credit_note().
@@ -786,6 +833,11 @@ def render(invoice: dict, version: str = "3.0") -> bytes:
     prepared = _apply_rundungsausgleich(
         prepared, str(invoice.get("rundungsausgleich") or "aus").strip().lower())
     prepared = _ensure_duedate(prepared, is_credit_note=is_cn)
+    # BT-20: beglichene Rechnung nennt Zahlung(en) bzw. Anzahlungsrechnung
+    if not is_cn and not str(prepared["header"].get("paymentterms") or "").strip():
+        text = zahlungstext(invoice, prepared)
+        if text:
+            prepared["header"] = dict(prepared["header"], paymentterms=text)
     template = _env.get_template(tmpl_name)
     return template.render(**prepared).encode("utf-8")
 

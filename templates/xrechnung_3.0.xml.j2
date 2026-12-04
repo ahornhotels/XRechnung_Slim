@@ -122,6 +122,11 @@
       {% endif %}
     </cac:PayeeFinancialAccount>
   </cac:PaymentMeans>
+  {# BT-20: Zahlungsbedingungen. Bei beglichenen Rechnungen der Zahlungstext
+     aus xml_builder.zahlungstext. #}
+  {% if header.paymentterms %}
+  <cac:PaymentTerms><cbc:Note>{{ header.paymentterms|e }}</cbc:Note></cac:PaymentTerms>
+  {% endif %}
 
   {# Document-Level-Allowances (Pfand-Rueckgabe / Gutschrift / Storno-Verrechnung).
      Werden in xml_builder._split_negative_lines_to_allowances aus negativen
