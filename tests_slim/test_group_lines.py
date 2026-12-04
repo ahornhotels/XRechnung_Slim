@@ -102,14 +102,35 @@ def test_ohne_neue_spalten_unveraendert():
     assert len(out) == 2 and out[0]["invoicedquantity"] == "1"
 
 
-def test_rechnungszeitraum_wird_erweitert():
+def test_rechnungszeitraum_ist_erster_bis_letzter_buchungstag():
     h = {"startdate": "2026-03-02", "enddate": "2026-03-05"}
-    ie.extend_invoice_period(h, [{"periodstart": "2026-03-01", "periodend": "2026-03-03"},
-                                 {"periodstart": "2026-03-04", "periodend": "2026-03-06"}])
+    ie.set_invoice_period(h, [{"periodstart": "2026-03-01", "periodend": "2026-03-03"},
+                              {"periodstart": "2026-03-04", "periodend": "2026-03-06"}])
     assert (h["startdate"], h["enddate"]) == ("2026-03-01", "2026-03-06")
     h2 = {}
-    ie.extend_invoice_period(h2, [{"periodstart": "2026-03-01", "periodend": "2026-03-03"}])
+    ie.set_invoice_period(h2, [{"periodstart": "2026-03-01", "periodend": "2026-03-03"}])
     assert (h2["startdate"], h2["enddate"]) == ("2026-03-01", "2026-03-03")
+
+
+def test_rechnungszeitraum_folgt_den_leistungen_nicht_dem_aufenthalt():
+    """Aufenthalt 01.-10.03., gebucht nur am 03. und 04.: Zeitraum 03.-04."""
+    h = {"startdate": "2026-03-01", "enddate": "2026-03-10"}
+    ie.set_invoice_period(h, [{"periodstart": "2026-03-03", "periodend": "2026-03-04"}])
+    assert (h["startdate"], h["enddate"]) == ("2026-03-03", "2026-03-04")
+
+
+def test_rechnungszeitraum_ohne_buchungstage_bleibt_aufenthalt():
+    h = {"startdate": "2026-03-01", "enddate": "2026-03-10"}
+    ie.set_invoice_period(h, [{"itemname": "Logis"}])
+    assert (h["startdate"], h["enddate"]) == ("2026-03-01", "2026-03-10")
+
+
+def test_rechnungszeitraum_ohne_anzahlungsabbuchung():
+    h = {}
+    ie.set_invoice_period(h, [{"periodstart": "2026-03-03", "periodend": "2026-03-04"},
+                              {"periodstart": "2026-02-01", "periodend": "2026-02-01", "depositzinvid": 5,
+                               "lineextensionamountnet": "-50.00"}])
+    assert (h["startdate"], h["enddate"]) == ("2026-03-03", "2026-03-04")
 
 
 def test_fetch_invoice_ruft_zusammenfassen():
@@ -118,7 +139,7 @@ def test_fetch_invoice_ruft_zusammenfassen():
     src = inspect.getsource(invoice_fetcher.fetch_invoice)
     assert "group_lines(lines, _positionen_zusammenfassen())" in src
     assert src.index("apply_auslagen_freigabe") < src.index("group_lines") < src.index("apply_guest_info")
-    assert "extend_invoice_period(header, lines)" in src
+    assert "set_invoice_period(header, lines)" in src
 
 
 def _rechnung(lines):
