@@ -152,6 +152,8 @@
 
       <tr><th colspan="4">Verkäufer (das Haus)</th></tr>
       <tr><td>BT-27/28</td><td>Name</td><td>Suite8-Hoteleinstellungen</td><td>Hoteldaten → Verkäuferdaten (abweichend)</td></tr>
+      <tr><td>BT-30</td><td>Registernummer, z. B. HRA 12345 (freiwillig)</td><td>–</td><td>Hoteldaten → Verkäuferdaten (nur dort)</td></tr>
+      <tr><td>BT-33</td><td>Weitere rechtliche Angaben, z. B. Sitz, Registergericht, Komplementär (freiwillig)</td><td>–</td><td>Hoteldaten → Verkäuferdaten (nur dort)</td></tr>
       <tr><td>BT-31</td><td>Umsatzsteuer-Identifikationsnummer</td><td>Suite8-Hoteleinstellungen</td><td>Hoteldaten → Verkäuferdaten</td></tr>
       <tr><td>BT-34</td><td>Elektronische Adresse (E-Mail)</td><td>Ansprechpartner-E-Mail</td><td>Hoteldaten → E-Mail Ansprechpartner</td></tr>
       <tr><td>BT-35–40</td><td>Anschrift (Straße, PLZ, Ort, Land)</td><td>Suite8-Hoteleinstellungen</td><td>Hoteldaten → Verkäuferdaten</td></tr>
@@ -437,6 +439,9 @@
     <p>Name, Anschrift, Steuernummern und Bankverbindung des Hauses kommen aus Suite8 (Hoteleinstellungen) und stehen
       links. Rechts kann ein abweichender Wert eingetragen werden, der dann in der XRechnung gilt; leer = Suite8 gilt.
       Slim ändert dabei nichts in Suite8.</p>
+    <p>Zwei Felder haben keine Quelle in Suite8 und werden nur hier eingetragen: die <b>Registernummer</b> (BT-30) und
+      die <b>weiteren rechtlichen Angaben</b> (BT-33, bis 1000 Zeichen). Beide sind freiwillig. Bleiben sie leer, fehlen
+      sie in der XRechnung; die Prüfung besteht die Rechnung auch ohne sie.</p>
     <div data-seite="hotel"><p class="muted">Lädt …</p></div>
 
     <h3 class="seite">System</h3>

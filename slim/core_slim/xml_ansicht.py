@@ -26,6 +26,8 @@ def _party(party) -> dict:
         "strasse": text(adr, f"{CBC}StreetName"),
         "ort": ort or None,
         "ust_id": text(party, f"{CAC}PartyTaxScheme/{CBC}CompanyID"),
+        "register_nr": text(party, f"{CAC}PartyLegalEntity/{CBC}CompanyID"),
+        "rechtliches": text(party, f"{CAC}PartyLegalEntity/{CBC}CompanyLegalForm"),
         "email": text(party, f"{CBC}EndpointID"),
         "zusatz": text(adr, f"{CBC}AdditionalStreetName"),
         "adresszeile": text(adr, f"{CAC}AddressLine/{CBC}Line"),
