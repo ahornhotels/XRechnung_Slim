@@ -12,6 +12,8 @@ window.SlimAnsicht = (function () {
     const k = p.kontakt || {};
     const z = [p.name || "–", p.strasse, p.zusatz, p.adresszeile, [p.ort, p.land].filter(Boolean).join(" · "),
                p.ust_id ? "USt-IdNr. " + p.ust_id : null,
+               p.register_nr ? "Registernummer: " + p.register_nr : null,
+               p.rechtliches ? "Rechtliche Angaben: " + p.rechtliches : null,
                p.email ? "Elektronische Adresse: " + p.email : null,
                (k.name || k.telefon || k.email) ? "Kontakt: " + [k.name, k.telefon, k.email].filter(Boolean).join(", ") : null];
     return `<div><b>${esc(titel)}</b><br>${z.filter(Boolean).map(esc).join("<br>")}</div>`;
