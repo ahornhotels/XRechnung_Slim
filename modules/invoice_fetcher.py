@@ -52,6 +52,8 @@ _SELLER_OVERRIDE_KEYS = frozenset({
     "supplieridentificationcode",
     "suppliercompanyid", "payeefinancialaccountid", "payeefinancialaccountbic",
     "payeefinancialaccountname", "suppliercontacttelephone", "suppliercontactelectronicmail",
+    # BT-30 / BT-33: keine Suite8-Quelle, nur aus der Konfiguration
+    "supplierlegalid", "supplierlegalinfo",
 })
 
 

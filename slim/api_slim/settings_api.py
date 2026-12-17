@@ -53,7 +53,12 @@ SELLER_FIELDS = (
     ("payeefinancialaccountname", "UDEF_XRECHNUNG_FIRMIERUNG", "Kontoinhaber/Firmierung (BT-85)"),
     ("suppliercontacttelephone", "Hoteltel", "Telefon (BT-42)"),
     ("suppliercontactelectronicmail", "Hotelemail", "E-Mail (BT-43)"),
+    # Ohne Suite8-Quelle (None): freiwillig, nur hier einzutragen. Leer = nicht in der XML.
+    ("supplierlegalid", None, "Registernummer (BT-30), z. B. HRA 12345"),
+    ("supplierlegalinfo", None, "Weitere rechtliche Angaben (BT-33), z. B. Sitz, Registergericht, Komplementär"),
 )
+# Höchstlänge je Feld; alle übrigen 300 Zeichen
+_SELLER_MAX = {"supplierlegalinfo": 1000}
 
 
 class Values(BaseModel):
@@ -175,7 +180,7 @@ def _suite8_seller_values() -> dict:
     faellt auf Hotelid zurueck, IBAN ohne Leerzeichen. Ohne DB: leeres Dict."""
     try:
         from core.db_connector import get_connection
-        names = sorted({w.upper() for _, w, _ in SELLER_FIELDS} | {"HOTELID"})
+        names = sorted({w.upper() for _, w, _ in SELLER_FIELDS if w} | {"HOTELID"})
         with get_connection() as conn:
             cur = conn.cursor()
             binds = ",".join(f":n{i}" for i in range(len(names)))
@@ -195,7 +200,7 @@ def _suite8_seller_values() -> dict:
             return None
         firm_rows = [v for n, v, _ in rows if str(n).upper() == "UDEF_XRECHNUNG_FIRMIERUNG"]
         firm = firm_rows[0] if firm_rows else exact("Hotelid", xcms0=False)
-        out = {k: exact(w) for k, w, _ in SELLER_FIELDS}
+        out = {k: exact(w) for k, w, _ in SELLER_FIELDS if w}
         out["payeefinancialaccountid"] = _iban(exact("HotelbankIBAN", xcms0=False))
         out["payeefinancialaccountbic"] = exact("HotelbankBIC", xcms0=False)
         out["supplierregistrationname"] = firm
@@ -233,7 +238,7 @@ def get_seller():
     suite8 = _suite8_seller_values()
     overrides = _load("hotel.json").get("seller_overrides") or {}
     return [{"key": k, "label": label, "wuss": w, "suite8": suite8.get(k) or "",
-             "abweichend": overrides.get(k, "")} for k, w, label in SELLER_FIELDS]
+             "abweichend": overrides.get(k, ""), "nur_konfig": w is None} for k, w, label in SELLER_FIELDS]
 
 
 @router.put("/seller")
@@ -253,8 +258,9 @@ def put_seller(payload: Values, request: Request):
                 v = v.upper()
                 if v and not re.fullmatch(r"[A-Z]{2}", v):
                     raise HTTPException(422, {k: "ISO-Ländercode mit 2 Buchstaben, z. B. DE"})
-            if len(v) > 300:
-                raise HTTPException(422, {k: "höchstens 300 Zeichen"})
+            grenze = _SELLER_MAX.get(k, 300)
+            if len(v) > grenze:
+                raise HTTPException(422, {k: f"höchstens {grenze} Zeichen"})
             if v:
                 current[k] = v
             else:
