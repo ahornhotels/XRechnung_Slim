@@ -73,7 +73,7 @@
 
   <div class="card" id="seller-card" style="display:none">
     <h2>Verkäuferdaten</h2>
-    <p class="muted" style="margin-top:0">Die Werte kommen aus Suite8 (Hoteleinstellungen). Ein abweichender Wert hat in der XRechnung Vorrang; leer = Suite8 gilt. Slim schreibt nie nach Suite8.</p>
+    <p class="muted" style="margin-top:0">Die Werte kommen aus Suite8 (Hoteleinstellungen). Ein abweichender Wert hat in der XRechnung Vorrang; leer = Suite8 gilt. Slim schreibt nie nach Suite8. Registernummer und weitere rechtliche Angaben sind freiwillig und werden nur hier eingetragen; leer = sie fehlen in der XRechnung.</p>
     <div class="seller head"><div>Feld</div><div>Wert aus Suite8</div><div>Abweichend</div></div>
     <div id="seller"></div>
     <div class="actions"><button id="seller-save">Speichern</button><span class="status" id="seller-status"></span></div>
@@ -312,8 +312,8 @@ async function loadSeller() {
   $("seller").innerHTML = rows.map(r => `
     <div class="seller">
       <div>${esc(r.label)}</div>
-      <div class="muted">${r.suite8 ? esc(r.suite8) : "–"}</div>
-      <div><input type="text" data-key="${esc(r.key)}" value="${esc(r.abweichend)}" placeholder="Suite8 gilt"></div>
+      <div class="muted">${r.nur_konfig ? "nicht aus Suite8" : (r.suite8 ? esc(r.suite8) : "–")}</div>
+      <div><input type="text" data-key="${esc(r.key)}" value="${esc(r.abweichend)}" placeholder="${r.nur_konfig ? "leer = nicht in der XRechnung" : "Suite8 gilt"}"></div>
     </div>`).join("");
 }
 

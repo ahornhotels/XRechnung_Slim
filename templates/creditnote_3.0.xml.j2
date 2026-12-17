@@ -71,6 +71,10 @@
       </cac:PartyTaxScheme>
       <cac:PartyLegalEntity>
         <cbc:RegistrationName>{{ (header.supplierregistrationname or header.suppliername)|e }}</cbc:RegistrationName>
+        {# BT-30 Registernummer und BT-33 weitere rechtliche Angaben: freiwillig,
+           nur aus der Konfiguration (Hoteldaten, Verkäuferdaten), nie aus Suite8. #}
+        {% if header.supplierlegalid %}<cbc:CompanyID>{{ header.supplierlegalid|e }}</cbc:CompanyID>{% endif %}
+        {% if header.supplierlegalinfo %}<cbc:CompanyLegalForm>{{ header.supplierlegalinfo|e }}</cbc:CompanyLegalForm>{% endif %}
       </cac:PartyLegalEntity>
       {# BR-DE-5: cac:Contact (BT-41) ist Pflicht. Mindestens cbc:Name.
          Fallback auf suppliername wird im invoice_fetcher gesetzt, damit hier
